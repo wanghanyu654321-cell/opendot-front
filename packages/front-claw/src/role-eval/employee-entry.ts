@@ -1,7 +1,7 @@
 import { capturePendingArrival } from './pending-order.js';
 import { createHash } from 'node:crypto';
 import { businessDate, DEFAULT_BUSINESS_CUTOFF, DEFAULT_TIME_ZONE } from './metrics.js';
-import { classifyWithSemantic, decideRoute, hasSoftRoleWords, isStoreIntent, oralProjectReportLine, type Classification, type RouteDecision, type SemanticClassifier } from './intent-router.js';
+import { classifyWithSemantic, decideRoute, hasSoftRoleWords, isStoreIntent, oralProjectReportLine, stripExplicitStandardRowLabel, type Classification, type RouteDecision, type SemanticClassifier } from './intent-router.js';
 import { createRequestBudget, type TerminalState, type WorkResult } from './request-budget.js';
 import { createRouteLog, type RouteLogRecord } from './route-log.js';
 import type { EmployeeMessage, EmployeeLoopResult, PreflightReply } from './employee-loop.js';
@@ -92,11 +92,10 @@ export interface RoutedHandleResult extends HandleResult {
   actor?: Person;
 }
 
-const F = 'Front Claw';
-export const CHITCHAT_REPLY = `${F}：你好！我可以帮你报数（发标准清单）、查「我的进度」或「入账结果」。`;
-export const CLARIFY_REPLY = `${F}：没太明白要办哪件事。报数请发标准清单，例如「11号测试A店\n380（小林）」；查进度发「我的进度」；需要营销文案请直接说明要写什么。没有写入任何账目。`;
-export const MULTI_REPLY = `${F}：这条里有好几件事，请分开发，一次一件（例如先发报数清单，确认后再提营销文案）。没有写入任何账目。`;
-export const MARKETING_UNAVAILABLE = `${F}：营销内容功能当前未开放，或你没有这项权限。这条没有处理，也没有写入任何账目。`;
+export const CHITCHAT_REPLY = '你好！我可以帮你报数（发标准清单）、查「我的进度」或「入账结果」。';
+export const CLARIFY_REPLY = '没太明白要办哪件事。报数请发标准清单，例如「11号测试A店\n380（小林）」；查进度发「我的进度」；需要营销文案请直接说明要写什么。没有写入任何账目。';
+export const MULTI_REPLY = '这条里有好几件事，请分开发，一次一件（例如先发报数清单，确认后再提营销文案）。没有写入任何账目。';
+export const MARKETING_UNAVAILABLE = '营销内容功能当前未开放，或你没有这项权限。这条没有处理，也没有写入任何账目。';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /**
@@ -329,7 +328,7 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
             };
           }
           return {
-            reply: finish(typeof text === 'string' && text.trim() ? text.trim() : `${F}：这次没有生成内容，没有写入任何账目。`),
+            reply: finish(typeof text === 'string' && text.trim() ? text.trim() : '这次没有生成内容，没有写入任何账目。'),
             target: 'marketing',
             access: { capability: 'marketing', storeIds: [verifiedActor.storeId] },
             triageAudit,
@@ -341,7 +340,10 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
           : td.writeKind === 'target' ? 'target' as const
           : 'correction' as const;
         decision = { target: 'store', label: writeLabel, intents: [writeLabel] };
-        const impurity = td.writeKind === 'report' ? textLevelImpurity(input.text, today) : null;
+        const normalizedReportForGate = td.writeKind === 'report'
+          ? (stripExplicitStandardRowLabel(input.text) ?? oralProjectReportLine(input.text) ?? input.text)
+          : input.text;
+        const impurity = td.writeKind === 'report' ? textLevelImpurity(normalizedReportForGate, today) : null;
         if (!impurity) {
           if (td.writeKind === 'report' && pastDayReportPhrase(input.text, today)) {
             return preflightResponse(NOT_TODAY_REPLY, 'ask');
@@ -518,7 +520,8 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
         });
       }
       {
-        const impurity = textLevelImpurity(input.text, today);
+        const normalizedForGate = stripExplicitStandardRowLabel(input.text) ?? oralProjectReportLine(input.text) ?? input.text;
+        const impurity = textLevelImpurity(normalizedForGate, today);
         if (impurity) {
           triageAudit = { triageVersion: triageMode, routeLayer: 'rule_fallback', finalIntent: 'write:report' };
           const handled = await loop({ ...input, signal: child.signal, deadline: child.deadline });
@@ -544,7 +547,9 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
         }
       }
       if (decision.target === 'store' && decision.label !== 'followup' && decision.label !== 'appointment') {
-        const completeReport = oralProjectReportLine(input.text) !== null
+        const explicitStd = stripExplicitStandardRowLabel(input.text);
+        const completeReport = explicitStd !== null
+          || oralProjectReportLine(input.text) !== null
           || extractReport(input.text).status === 'complete' || isStandardAmountLine(input.text)
           || parseReportText(input.text, today).status === 'complete'
           || parseLooseReport(input.text, today).status === 'complete';
@@ -632,8 +637,8 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
       }
     }, (state): EntryWorkResult => ({
       reply: decision.target === 'store'
-        ? `${F}：${state === 'cancelled' ? '请求已取消' : state === 'timeout' ? '这次没在时限内处理完' : '账本暂不可用'}，结果未知；请发「入账结果 ${requestId}」查原操作，不要另报一笔。`
-        : `${F}：${state === 'timeout' ? '这次没在时限内处理完' : '这次没有处理成'}，没有写入任何账目，请稍后再发。`,
+        ? `${state === 'cancelled' ? '请求已取消' : state === 'timeout' ? '这次没在时限内处理完' : '账本暂不可用'}，结果未知；请发「入账结果」查原操作，不要另报一笔。`
+        : `${state === 'timeout' ? '这次没在时限内处理完' : '这次没有处理成'}，没有写入任何账目，请稍后再发。`,
     }));
     const { duplicate } = run;
     let terminal = run.terminal as EntryTerminal;

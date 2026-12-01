@@ -97,8 +97,8 @@ it('真实PG并发：两条独立连接同时对同一草稿回“对”，只�
   expect(replies.filter(text => text.includes('已入账'))).toHaveLength(1);
   const loser = replies.find(text => !text.includes('已入账'))!;
   // R18 / D160：输家只回「这笔已经入账了，不用重复确认。」（「已经入账」不含「已入账」字串），不多记一笔、金额不翻倍。
-  expect(loser).toBe('Front Claw：这笔已经入账了，不用重复确认。');
-  expect(replies.filter(text => text === 'Front Claw：这笔已经入账了，不用重复确认。')).toHaveLength(1);
+  expect(loser).toBe('这笔已经入账了，不用重复确认。');
+  expect(replies.filter(text => text === '这笔已经入账了，不用重复确认。')).toHaveLength(1);
   expect(loser).not.toContain('结果未知');
   expect(loser).not.toContain('已入账');
   // 各自按原消息号查回：赢家已入账；输家没有自己的确认动作，不会冒认。

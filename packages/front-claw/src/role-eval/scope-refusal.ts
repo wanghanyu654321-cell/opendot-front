@@ -9,14 +9,13 @@ import { looksLikeAppointment, withoutAppointmentCoaching } from './appointments
  * - 非今天的报数（D81 已定口径）：固定一句，不追问。
  * 全部是纯函数；权限判断由调用方传入（与入账门同一判定）。
  */
-const F = 'Front Claw';
-export const cannot = (reason: string): string => `${F}：不能做——${reason}。没有读取或写入任何账目。`;
-export const NOT_TODAY_REPLY = `${F}：目前只能报今天的单，补报请找店长。`;
-export const HISTORICAL_PERIOD_UNSUPPORTED = `${F}：当前仅支持查询今天、本旬和本月的业绩与汇总，暂不支持查询历史月份。没有读取或写入任何账目。`;
-export const COURTESY_THANKS = `${F}：不客气，有事随时找我。`;
-export const COURTESY_MORNING = `${F}：早～有事随时找我。`;
-export const COURTESY_BYE = `${F}：辛苦了，明天见～`;
-export const COURTESY_OTHER = `${F}：好的～有事随时找我。`;
+export const cannot = (reason: string): string => `不能做——${reason}。没有读取或写入任何账目。`;
+export const NOT_TODAY_REPLY = '目前只能报今天的单，补报请找店长。';
+export const HISTORICAL_PERIOD_UNSUPPORTED = '当前仅支持查询今天、本旬和本月的业绩与汇总，暂不支持查询历史月份。没有读取或写入任何账目。';
+export const COURTESY_THANKS = '不客气，有事随时找我。';
+export const COURTESY_MORNING = '早～有事随时找我。';
+export const COURTESY_BYE = '辛苦了，明天见～';
+export const COURTESY_OTHER = '好的～有事随时找我。';
 
 // 只做全半角/空白归一（不做同义词替换，避免改写原话）。
 const flatOf = (text: string) => text.normalize('NFKC').replace(/\s+/g, '');
@@ -262,10 +261,19 @@ export async function scopeRefusal(text: string, ctx: RefusalContext): Promise<s
     const nicks = unlistedColleagueNicknames(text, actor);
     if (nicks.length) return cannot(`你没有权限查同事（${nicks.join('、')}）的业绩，这个需要店长来查；查自己的请发「我的进度」`);
   }
+  const unreportedHit = /谁(?:还|目前)?没(?:有)?报|(?:还有)?谁没(?:有)?报|未报(?:单|数|业绩)?(?:的)?(?:人|员工|同事|成员|名单)|(?:今天|今日)?(?:还)?没(?:有)?报(?:单|数|业绩)?的(?:人|员工|同事|成员|名单)|列名单/.test(flat);
+  if (unreportedHit && !await ctx.allowed('unreported', actor.storeId)) {
+    return cannot('你没有权限查看今天未报数名单，这个需要店长来查；查自己的请发「我的进度」');
+  }
   const personalOrApptTotal = /预约/.test(flat) || /(?:我|本人)(?:名下|今天|今日|明天|明日|后天|本月|这个月|这月|自己|的)/.test(flat);
   const storeWideHit = STORE_WIDE.test(flat) || (STORE_TOTAL_WORD.test(flat) && !personalOrApptTotal);
-  if (storeWideHit && !await ctx.allowed('store_summary', actor.storeId) && !await ctx.allowed('stores_ranking', actor.storeId)) {
-    return cannot('你没有权限看全店的排名和汇总，这个需要店长来；查自己的请发「我的进度」');
+  if (storeWideHit) {
+    if (/排名|排行/.test(flat) && !await ctx.allowed('stores_ranking', actor.storeId)) {
+      return cannot('你没有权限查看门店排名，这个需要店长或老板来查；查自己的请发「我的进度」');
+    }
+    if (!await ctx.allowed('store_summary', actor.storeId) && !await ctx.allowed('stores_ranking', actor.storeId)) {
+      return cannot('你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」');
+    }
   }
   return null;
 }
@@ -286,7 +294,7 @@ const COURTESY: Record<NonNullable<ReturnType<typeof courtesyKind>>, string> = {
  * R3a：吐槽/情绪类（「累鼠了」「烦死了」）与客套话同样处理：短答一句，不写账、不追问。
  * 泛化规则：有情绪/状态词，且没有任何店务信号——金额、店务动作、客人称谓、预约时间、营销素材词都没有。带金额的一律照常走报数。
  */
-export const COURTESY_VENT = `${F}：辛苦了，先歇口气～有事随时找我。`;
+export const COURTESY_VENT = '辛苦了，先歇口气～有事随时找我。';
 const EMOTION = /累|困|烦|忙|乏|饿|晕|酸|疼|痛|麻了|头大|崩溃|难受|郁闷|无语|气死|心塞|想哭|哭了|唉|哎|没睡|吐槽|开心|快乐|高兴|心情|压力|焦虑|emo|丧|躺平|摸鱼|顶不住|扛不住|受不了/i;
 const AMOUNT_LIKE = /\d+(?:\.\d+)?\s*(?:元|块|k|w|千|万)|\d{2,}|[一二两三四五六七八九十百千万]+\s*(?:元|块)/i;
 const STORE_ACTION = /报|记|销售|开单|成交|\d+\s*单|查|看下|看看|约|改|撤|删|取消|确认|登记|入账|清单|业绩|进度|目标|汇总|排名|排行|操作号|文案|海报|朋友圈|小红书|推广|翻译|算一?下/;
@@ -504,16 +512,16 @@ export interface AppointmentReadSpec {
   explicitStoreWide?: boolean;
 }
 
-const IDENTITY_ROLE_CLAUSE = /^(?:我|本人)?(?:当前|目前|现在)?(?:实际)?(?:在系统里|在店里|在本店|系统里)?(?:的)?(?:(?:是什么|属于什么)(?:业务身份|身份|岗位|角色|职级)|(?:业务身份|身份|岗位|角色|职级)(?:是什么|是啥))$/;
-const IDENTITY_STORE_CLAUSE = /^(?:我|本人)?(?:当前|目前|现在)?(?:实际)?(?:在系统里|在店里|在本店|系统里)?(?:的)?(?:(?:(?:获|被)?授权|有权限|能|可以)(?:访问|查看|管理|看|查)?(?:的)?(?:哪些门店|什么门店|门店(?:有哪些|是什么|是哪些))|(?:获|被)?授权(?:访问|查看|管理)?的?门店(?:是什么|有哪些|是哪些))$/;
+const IDENTITY_ROLE_CLAUSE = /^(?:我|本人)?(?:当前|目前|现在)?(?:实际)?(?:在系统里|在店里|在本店|系统里)?(?:的)?(?:(?:是什么|属于什么|什么)(?:业务身份|身份|岗位|角色|职级|档位|档)|(?:业务身份|身份|岗位|角色|职级|档位|档)(?:是什么|是啥))$/;
+const IDENTITY_STORE_CLAUSE = /^(?:我|本人)?(?:当前|目前|现在)?(?:实际)?(?:在系统里|在店里|在本店|系统里)?(?:的)?(?:(?:(?:获|被)?授权|有权限|能|可以)(?:访问|查看|管理|管|看|查)?(?:的)?(?:哪几?家门店|哪家门店|哪些门店|什么门店|哪几?家店|哪家店|哪些店|什么店|门店(?:有哪些|是什么|是哪些|是哪家))|(?:获|被)?授权(?:访问|查看|管理|管)?的?门店(?:是什么|有哪些|是哪些|是哪家))$/;
 
 export function isIdentityScopeQuery(text: string): boolean {
   const flat = flatOf(text).replace(/[?？。！!;；]+$/g, '');
   const stripped = flat.replace(/^(?:请)?(?:帮我|给我)?(?:只(?:想|是|要)?)?(?:查一下|查询|查看|核对一下|核对|看看|查|看)/, '');
-  if (/^(?:我|本人)(?:当前|目前|现在)?(?:实际)?(?:在系统里|在店里|在本店|系统里)?(?:的)?(?:(?:是什么|属于什么)(?:业务身份|身份|岗位|角色|职级)|(?:业务身份|身份|岗位|角色|职级)(?:是什么|是啥))(?:(?:和|以及|还有|并|并且)?(?:我|本人)?(?:当前|目前|现在)?(?:实际)?(?:(?:获|被)?授权(?:访问|查看|管理)?(?:的)?(?:哪些门店|什么门店|门店(?:是什么|有哪些|是哪些))))?$/.test(stripped)) {
+  if (/^(?:我|本人)(?:当前|目前|现在)?(?:实际)?(?:在系统里|在店里|在本店|系统里)?(?:的)?(?:(?:是什么|属于什么|什么)(?:业务身份|身份|岗位|角色|职级|档位|档)|(?:业务身份|身份|岗位|角色|职级|档位|档)(?:是什么|是啥))(?:(?:和|以及|还有|并|并且)?(?:我|本人)?(?:当前|目前|现在)?(?:实际)?(?:(?:(?:获|被)?授权|有权限|能|可以)(?:访问|查看|管理|管|看|查)?(?:的)?(?:哪几?家门店|哪家门店|哪些门店|什么门店|哪几?家店|哪家店|哪些店|什么店|门店(?:是什么|有哪些|是哪些|是哪家))))?$/.test(stripped)) {
     return true;
   }
-  if (/^(?:我|本人)(?:当前|目前|现在)?(?:实际)?(?:业务身份和)?(?:的)?(?:(?:(?:获|被)?授权|有权限|能|可以)(?:访问|查看|管理|看|查)?(?:的)?(?:哪些门店|什么门店|门店(?:有哪些|是什么|是哪些))|(?:获|被)?授权门店(?:是什么|有哪些|是哪些))$/.test(stripped)) {
+  if (/^(?:我|本人)(?:当前|目前|现在)?(?:实际)?(?:业务身份和)?(?:的)?(?:(?:(?:获|被)?授权|有权限|能|可以)(?:访问|查看|管理|管|看|查)?(?:的)?(?:哪几?家门店|哪家门店|哪些门店|什么门店|哪几?家店|哪家店|哪些店|什么店|门店(?:有哪些|是什么|是哪些|是哪家))|(?:获|被)?授权门店(?:是什么|有哪些|是哪些|是哪家))$/.test(stripped)) {
     return true;
   }
   const parts = stripped

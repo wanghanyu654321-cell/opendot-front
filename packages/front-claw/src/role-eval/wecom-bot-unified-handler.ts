@@ -18,7 +18,7 @@ import {
   businessDate, DEFAULT_BUSINESS_CUTOFF, DEFAULT_TIME_ZONE, monthKey, REMINDER_DELAY_MS, shiftMonth, zonedDateTime,
 } from './metrics.js';
 import { customerAmount, formatDay, scrubReply } from './reply.js';
-import { FRONT_CLAW, skillsFor, MODEL_TOOL_NAMES, type AssistantSkill, type AssistantToolName } from './assistant-skills.js';
+import { skillsFor, MODEL_TOOL_NAMES, type AssistantSkill, type AssistantToolName } from './assistant-skills.js';
 import { distinctStores, createAssistantTools } from './assistant-tools.js';
 import { isClosedCommand, matchExactTool, parseTargetUtterance } from './assistant-commands.js';
 
@@ -35,7 +35,7 @@ export type ModelOutput = { type: 'chat'; text: string } | { type: 'tool'; name:
 export type SendResult = 'sent' | 'not_sent' | 'unknown';
 
 export const FRONT_CLAW_LEGACY_ENTRY = 'FRONT_CLAW_LEGACY_ENTRY';
-export const LEGACY_ENTRY_DISABLED = 'Front Claw：旧入口已关闭，没有读取或写入任何账目。';
+export const LEGACY_ENTRY_DISABLED = '旧入口已关闭，没有读取或写入任何账目。';
 export class LegacyEntryDisabled extends Error { constructor() { super('legacy_entry_disabled'); this.name = 'LegacyEntryDisabled'; } }
 /** R3a（D99）：旧入口开关，默认关闭。显式 legacyEntry:true 或 env FRONT_CLAW_LEGACY_ENTRY=1 才打开。 */
 export function legacyEntryAllowed(options: { legacyEntry?: boolean; env?: NodeJS.ProcessEnv } = {}): boolean {
@@ -86,9 +86,9 @@ export interface HandleResult {
   triageAudit?: import('./triage.js').TriageAuditInfo;
 }
 
-const ASK = `${FRONT_CLAW}：这句还缺日期、金额或员工，请补全后再发。我不会猜。`;
-export const UNBOUND = `${FRONT_CLAW}：还没绑定你的身份，我先不办。请让管理员绑定后再发。`;
-const CLOSED = `${FRONT_CLAW}：导出和文件还没开放。`;
+const ASK = '这句还缺日期、金额或员工，请补全后再发。我不会猜。';
+export const UNBOUND = '还没绑定你的身份，我先不办。请让管理员绑定后再发。';
+const CLOSED = '导出和文件还没开放。';
 
 type DraftCommand =
   | { type: 'confirm' }
@@ -148,7 +148,7 @@ export function diffReport(recorded: readonly LedgerEntry[], incoming: readonly 
 }
 
 function echoReport(storeName: string, businessDay: string, added: readonly ReportDraftItem[], missing: readonly MissingItem[], skipped: number): string {
-  const lines = [`${FRONT_CLAW} 还没入账，${formatDay(businessDay)} ${storeName}：`];
+  const lines = [`还没入账，${formatDay(businessDay)} ${storeName}：`];
   if (!added.length) lines.push('没有新的业绩。');
   added.forEach((item, index) => {
     const flag = item.employeeId ? '' : `，员工「${item.employeeName}」对不上，回复「${index + 1} 是姓名」`;
@@ -166,7 +166,7 @@ function echoReport(storeName: string, businessDay: string, added: readonly Repo
 }
 
 function echoAppointment(items: readonly AppointmentRequest[]): string {
-  const lines = [`${FRONT_CLAW} 预约还没提交：`];
+  const lines = ['预约还没提交：'];
   items.forEach((item, index) => lines.push(`${index + 1}. ${item.customer} ${item.whenText}${item.note ? ` ${item.note}` : ''}`));
   lines.push('回复「全部确认」或「对」。');
   return lines.join('\n');
@@ -203,7 +203,7 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
   const timeZone = options.timeZone ?? DEFAULT_TIME_ZONE;
   const tools = createAssistantTools({ store: options.store, now: options.now, cutoff, timeZone });
   const businessDay = () => businessDate(options.now(), cutoff, timeZone);
-  const STOPPED = `${FRONT_CLAW}：这次没处理完，没有入账。请再发一次。`;
+  const STOPPED = '这次没处理完，没有入账。请再发一次。';
   const turn = new AsyncLocalStorage<{ signal: AbortSignal; deadline: number }>();
   const writable = () => {
     const current = turn.getStore();
@@ -290,15 +290,15 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
   }
 
   async function finishClaimed(draft: Draft): Promise<string> {
-    if (draft.payload.type !== 'report') return `${FRONT_CLAW}：这张不是报数。`;
-    if (draft.payload.employeeContext) return `${FRONT_CLAW}：请从本人报数入口查原操作。`;
+    if (draft.payload.type !== 'report') return '这张不是报数。';
+    if (draft.payload.employeeContext) return '请从本人报数入口查原操作。';
     const { added, missing, skipped } = draft.payload;
     const next: Draft = missing.length
       ? { ...draft, payload: { type: 'report', added: [], missing, skipped: skipped + added.length }, status: 'pending', closedAt: null }
       : { ...draft, status: 'confirmed', closedAt: options.now().toISOString() };
     await options.store.commitConfirmingDraft(next, entriesFromDraft(draft));
-    if (missing.length) return `${FRONT_CLAW}：已入账 ${added.length} 笔。没出现的先不删。`;
-    return `${FRONT_CLAW}：已入账 ${added.filter(item => item.employeeId).length} 笔。`;
+    if (missing.length) return `已入账 ${added.length} 笔。没出现的先不删。`;
+    return `已入账 ${added.filter(item => item.employeeId).length} 笔。`;
   }
 
   function appointmentsFromDraft(draft: Draft): Appointment[] {
@@ -314,16 +314,16 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
   }
 
   async function finishAppointment(draft: Draft): Promise<string> {
-    if (draft.payload.type !== 'appointment') return `${FRONT_CLAW}：这张不是预约。`;
-    if (loopDraft(draft)) return `${FRONT_CLAW}：请从本人报数入口处理草稿。`;
+    if (draft.payload.type !== 'appointment') return '这张不是预约。';
+    if (loopDraft(draft)) return '请从本人报数入口处理草稿。';
     const next: Draft = { ...draft, status: 'confirmed', closedAt: options.now().toISOString() };
     const result = await options.store.commitConfirmingAppointments(next, appointmentsFromDraft(draft));
     if (result.claimed) {
       const listed = await appointmentList(draft.storeId);
       const notice = await pushManagers(draft.storeId, draft.reporterPersonId, 'appointment', listed.text, draft.draftId);
-      return `${FRONT_CLAW}：预约已提交 ${result.total} 笔，等店长确认。${noticeText(notice)}`;
+      return `预约已提交 ${result.total} 笔，等店长确认。${noticeText(notice)}`;
     }
-    return `${FRONT_CLAW}：预约已提交 ${result.total} 笔，等店长确认。`;
+    return `预约已提交 ${result.total} 笔，等店长确认。`;
   }
 
   function noticeText(result: SendResult): string {
@@ -339,7 +339,7 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
     for (const manager of people.filter(person => person.active && person.storeId === storeId && (person.tier === 'manager' || person.tier === 'owner'))) {
       await options.store.setConfig(`appointment-view:${manager.personId}`, JSON.stringify(ids));
     }
-    const lines = [`${FRONT_CLAW} 待确认预约：`];
+    const lines = ['待确认预约：'];
     pending.forEach((item, index) => {
       const employee = people.find(person => person.personId === item.employeePersonId);
       lines.push(`${index + 1}. ${employee?.displayName ?? '同事'} ${item.customerName} ${item.whenText}${item.note ? ` ${item.note}` : ''} 口令 ${item.appointmentId.slice(0, 8)}`);
@@ -360,30 +360,30 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
 
   async function explainLedger(actor: Person): Promise<string> {
     const current = await fresh(actor.accountId);
-    if (!current?.active || current.personId !== actor.personId || current.storeId !== actor.storeId) return `${FRONT_CLAW}：当前身份不能查这家店的入账。`;
+    if (!current?.active || current.personId !== actor.personId || current.storeId !== actor.storeId) return '当前身份不能查这家店的入账。';
     const drafts = (await options.store.listDrafts({ kind: 'report' })).filter(draft => draft.reporterPersonId === current.personId && draft.storeId === current.storeId);
-    if (drafts.some(draft => draft.status === 'confirming')) return `${FRONT_CLAW}：这张还在确认中。当前身份不能代入账。`;
+    if (drafts.some(draft => draft.status === 'confirming')) return '这张还在确认中。当前身份不能代入账。';
     const confirmed = drafts.filter(draft => draft.status === 'confirmed' && draft.payload.type === 'report').sort((left, right) => (left.closedAt ?? '').localeCompare(right.closedAt ?? ''));
     const last = confirmed[confirmed.length - 1];
-    if (!last || last.payload.type !== 'report') return `${FRONT_CLAW}：没有可查的入账。`;
+    if (!last || last.payload.type !== 'report') return '没有可查的入账。';
     const count = last.payload.added.filter(item => item.employeeId).length;
-    return `${FRONT_CLAW}：最近一次已入账 ${count} 笔。`;
+    return `最近一次已入账 ${count} 笔。`;
   }
 
   async function explainAppointments(actor: Person): Promise<string> {
     const current = await fresh(actor.accountId);
-    if (!current?.active || current.personId !== actor.personId || current.storeId !== actor.storeId) return `${FRONT_CLAW}：当前身份不能查这家店的预约。`;
+    if (!current?.active || current.personId !== actor.personId || current.storeId !== actor.storeId) return '当前身份不能查这家店的预约。';
     const confirming = (await options.store.listDrafts({ status: 'confirming', kind: 'appointment' })).some(draft => draft.reporterPersonId === current.personId && draft.storeId === current.storeId);
-    if (confirming) return `${FRONT_CLAW}：这张预约还在确认中。当前身份不能代提交。`;
+    if (confirming) return '这张预约还在确认中。当前身份不能代提交。';
     const rows = await options.store.listAppointments({ storeId: current.storeId, employeePersonId: current.personId });
-    if (!rows.length) return `${FRONT_CLAW}：没有可查的预约。`;
+    if (!rows.length) return '没有可查的预约。';
     const waiting = rows.filter(row => row.status === 'pending_manager').length;
     const confirmed = rows.filter(row => row.status === 'confirmed').length;
     const drafts = (await options.store.listDrafts({ kind: 'appointment' })).filter(draft => draft.reporterPersonId === current.personId && draft.storeId === current.storeId);
     const notices = (await options.store.listNotifications()).filter(notice => notice.kind === 'appointment' && drafts.some(draft => draft.draftId === notice.relatedId));
     const latest = notices.sort((left, right) => left.createdAt.localeCompare(right.createdAt)).at(-1);
     const notice = !latest ? '还没有店长通知记录。' : latest.status === 'sent' ? '店长通知已记录为送达。' : latest.status === 'not_sent' ? '店长通知未送达。' : '店长通知结果未知，没有自动重发。';
-    return `${FRONT_CLAW}：预约 ${rows.length} 笔，等店长确认 ${waiting} 笔，店长已确认 ${confirmed} 笔。${notice}`;
+    return `预约 ${rows.length} 笔，等店长确认 ${waiting} 笔，店长已确认 ${confirmed} 笔。${notice}`;
   }
 
   async function settleOpenNotifications(): Promise<void> {
@@ -409,7 +409,7 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
       }
       if (draft.reminder === 'none' && now.getTime() - Date.parse(draft.createdAt) >= REMINDER_DELAY_MS) {
         if (!await options.store.claimDraftNotice(draft.draftId, 'reminder')) continue;
-        const result = await notify('reminder', draft.reporterPersonId, `${FRONT_CLAW}：报数还没确认。回复「对」就入账，要改回复「改 1」。`, draft.draftId);
+        const result = await notify('reminder', draft.reporterPersonId, '报数还没确认。回复「对」就入账，要改回复「改 1」。', draft.draftId);
         draft.reminder = noticeState(result);
         await options.store.saveDraft(draft);
       }
@@ -418,7 +418,7 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
       if (loopDraft(draft)) continue;
       if (draft.voidNotice !== 'none') continue;
       if (!await options.store.claimDraftNotice(draft.draftId, 'voidNotice')) continue;
-      const result = await notify('void', draft.reporterPersonId, `${FRONT_CLAW}：这张报数过了打烊还没确认，已作废。请重新报一次。`, draft.draftId);
+      const result = await notify('void', draft.reporterPersonId, '这张报数过了打烊还没确认，已作废。请重新报一次。', draft.draftId);
       draft.voidNotice = noticeState(result);
       await options.store.saveDraft(draft);
     }
@@ -445,19 +445,19 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
     if (!actor) return UNBOUND;
     const confirming = (await options.store.listDrafts({ status: 'confirming', kind: 'report' })).find(draft => draft.reporterPersonId === actor.personId && draft.storeId === actor.storeId);
     if (confirming) {
-      if (!actor.active) return `${FRONT_CLAW}：这张还在确认中。当前身份不能代入账。`;
+      if (!actor.active) return '这张还在确认中。当前身份不能代入账。';
       await finishClaimed(confirming);
     }
     const open = await options.store.getOpenDraft(actor.personId);
-    if (loopDraft(open)) return `${FRONT_CLAW}：请从本人报数入口处理草稿。`;
-    if (open && open.kind === 'appointment') return `${FRONT_CLAW}：还有预约没确认。先回复「对」或「取消」。`;
+    if (loopDraft(open)) return '请从本人报数入口处理草稿。';
+    if (open && open.kind === 'appointment') return '还有预约没确认。先回复「对」或「取消」。';
     const people = await options.store.listPeople();
     let storeId = actor.storeId;
     let storeName = actor.storeName;
     if (report.storeName) {
       const matches = distinctStores(people).filter(store => store.storeName === report.storeName);
-      if (matches.length !== 1) return `${FRONT_CLAW}：店名我没对上，请写本店全名。我不会猜。`;
-      if (matches[0]!.storeId !== actor.storeId) return `${FRONT_CLAW}：不能代报其他门店。请让那家店的同事自己报。`;
+      if (matches.length !== 1) return '店名我没对上，请写本店全名。我不会猜。';
+      if (matches[0]!.storeId !== actor.storeId) return '不能代报其他门店。请让那家店的同事自己报。';
       storeId = matches[0]!.storeId;
       storeName = matches[0]!.storeName;
     }
@@ -471,7 +471,7 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
         open.closedAt = options.now().toISOString();
         await options.store.saveDraft(open);
       }
-      return `${FRONT_CLAW}：这些都记过了，没有新的。`;
+      return '这些都记过了，没有新的。';
     }
     const submitted = businessDay();
     const draft: Draft = {
@@ -498,20 +498,20 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
     if (!actor) return UNBOUND;
     const confirming = (await options.store.listDrafts({ status: 'confirming', kind: 'appointment' })).find(draft => draft.reporterPersonId === actor.personId && draft.storeId === actor.storeId);
     if (confirming) {
-      if (loopDraft(confirming)) return `${FRONT_CLAW}：请从本人报数入口处理草稿。`;
-      if (!actor.active) return `${FRONT_CLAW}：这张预约还在确认中。当前身份不能代提交。`;
+      if (loopDraft(confirming)) return '请从本人报数入口处理草稿。';
+      if (!actor.active) return '这张预约还在确认中。当前身份不能代提交。';
       await finishAppointment(confirming);
     }
     const existing = await options.store.listAppointments({ storeId: actor.storeId, employeePersonId: actor.personId });
     const same = existing.find(row => row.customerName === item.customer && row.whenText === item.whenText);
     if (same) return same.status === 'confirmed'
-      ? `${FRONT_CLAW}：${item.customer} ${item.whenText} 店长已确认，没有重复提交。`
-      : `${FRONT_CLAW}：${item.customer} ${item.whenText} 已经提交过，等店长确认。没有重复提交。`;
+      ? `${item.customer} ${item.whenText} 店长已确认，没有重复提交。`
+      : `${item.customer} ${item.whenText} 已经提交过，等店长确认。没有重复提交。`;
     const open = await options.store.getOpenDraft(actor.personId);
-    if (loopDraft(open)) return `${FRONT_CLAW}：请从本人报数入口处理草稿。`;
-    if (open && open.kind === 'report') return `${FRONT_CLAW}：还有一张没确认的报数。先回复「对」或「取消」。`;
+    if (loopDraft(open)) return '请从本人报数入口处理草稿。';
+    if (open && open.kind === 'report') return '还有一张没确认的报数。先回复「对」或「取消」。';
     if (open?.payload.type === 'appointment' && open.payload.items.some(row => row.customer === item.customer && row.whenText === item.whenText)) {
-      return `${FRONT_CLAW}：${item.customer} ${item.whenText} 已经在这张待确认预约里。`;
+      return `${item.customer} ${item.whenText} 已经在这张待确认预约里。`;
     }
     const items = open?.payload.type === 'appointment' ? [...open.payload.items, item] : [item];
     const submitted = businessDay();
@@ -537,9 +537,9 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
   async function confirmOpen(actor: Person, draft: Draft): Promise<string> {
     const current = await fresh(actor.accountId);
     if (!current) return UNBOUND;
-    if (current.storeId !== draft.storeId) return `${FRONT_CLAW}：你已经不在这家店，这张不能入账。`;
-    if (draft.payload.type === 'report' && draft.payload.added.some(item => !item.employeeId)) return `${FRONT_CLAW}：还有员工没对上，回复「1 是姓名」。我不会猜。`;
-    if (draft.payload.type === 'report' && !draft.payload.added.length) return `${FRONT_CLAW}：没有要入账的新业绩。没出现的先不删。`;
+    if (current.storeId !== draft.storeId) return '你已经不在这家店，这张不能入账。';
+    if (draft.payload.type === 'report' && draft.payload.added.some(item => !item.employeeId)) return '还有员工没对上，回复「1 是姓名」。我不会猜。';
+    if (draft.payload.type === 'report' && !draft.payload.added.length) return '没有要入账的新业绩。没出现的先不删。';
     if (!writable()) return STOPPED;
     const claimed = await options.store.claimPendingDraft(draft.draftId);
     if (!claimed) {
@@ -550,15 +550,15 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
             const submitted = await finishAppointment(currentDraft);
             return submitted.includes('没有重复') ? submitted : `${submitted}没有重复提交。`;
           }
-          return `${FRONT_CLAW}：预约已提交 ${currentDraft.payload.items.length} 笔，等店长确认。没有重复提交。`;
+          return `预约已提交 ${currentDraft.payload.items.length} 笔，等店长确认。没有重复提交。`;
         }
         if (currentDraft.payload.type === 'report') {
           if (currentDraft.status === 'confirming') await finishClaimed(currentDraft);
           const count = currentDraft.payload.added.filter(item => item.employeeId).length;
-          return `${FRONT_CLAW}：已入账 ${count} 笔。没有重复入账。`;
+          return `已入账 ${count} 笔。没有重复入账。`;
         }
       }
-      return `${FRONT_CLAW}：这张已经处理过，没有重复入账。`;
+      return '这张已经处理过，没有重复入账。';
     }
     if (claimed.payload.type === 'appointment') return finishAppointment(claimed);
     return finishClaimed(claimed);
@@ -576,28 +576,28 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
 
   async function managerConfirm(actor: Person, selection: { index?: number; token?: string }): Promise<string> {
     const current = await fresh(actor.accountId);
-    if (!current || (current.tier !== 'manager' && current.tier !== 'owner')) return `${FRONT_CLAW}：这个只有店长能确认。`;
+    if (!current || (current.tier !== 'manager' && current.tier !== 'owner')) return '这个只有店长能确认。';
     const viewed = await viewedAppointmentIds(current.personId);
     const inStore = await options.store.listAppointments({ storeId: current.storeId });
     let appointmentId: string | undefined;
     if (selection.token) {
       const token = selection.token.toLowerCase();
       const matches = inStore.filter(row => row.appointmentId.startsWith(token));
-      if (matches.length !== 1) return `${FRONT_CLAW}：这个口令对不上你看到的一笔预约。请发送「预约列表」。我不会猜下一笔。`;
+      if (matches.length !== 1) return '这个口令对不上你看到的一笔预约。请发送「预约列表」。我不会猜下一笔。';
       appointmentId = matches[0]!.appointmentId;
-      if (selection.index && viewed?.[selection.index - 1] !== appointmentId) return `${FRONT_CLAW}：列表已经变了。请发送「预约列表」再确认。我不会猜下一笔。`;
+      if (selection.index && viewed?.[selection.index - 1] !== appointmentId) return '列表已经变了。请发送「预约列表」再确认。我不会猜下一笔。';
     } else if (selection.index) {
       appointmentId = viewed?.[selection.index - 1];
-      if (!appointmentId) return `${FRONT_CLAW}：还没有你看过的这一笔。请发送「预约列表」。我不会猜下一笔。`;
-    } else return `${FRONT_CLAW}：要确认哪一笔？请发送「预约列表」。`;
+      if (!appointmentId) return '还没有你看过的这一笔。请发送「预约列表」。我不会猜下一笔。';
+    } else return '要确认哪一笔？请发送「预约列表」。';
     const chosen = inStore.find(row => row.appointmentId === appointmentId);
-    if (!chosen || chosen.storeId !== current.storeId) return `${FRONT_CLAW}：这一笔不在你现在的门店。请发送「预约列表」。我不会猜下一笔。`;
-    if (chosen.status === 'confirmed') return `${FRONT_CLAW}：${chosen.customerName}的预约已经确认过。请发送「预约列表」查看还没确认的。我不会确认下一笔。`;
+    if (!chosen || chosen.storeId !== current.storeId) return '这一笔不在你现在的门店。请发送「预约列表」。我不会猜下一笔。';
+    if (chosen.status === 'confirmed') return `${chosen.customerName}的预约已经确认过。请发送「预约列表」查看还没确认的。我不会确认下一笔。`;
     const outcome = await options.store.confirmPendingAppointment(chosen.appointmentId);
-    if (outcome === 'already') return `${FRONT_CLAW}：${chosen.customerName}的预约已经确认过。请发送「预约列表」查看还没确认的。我不会确认下一笔。`;
-    if (outcome !== 'confirmed') return `${FRONT_CLAW}：这一笔已经不在。请发送「预约列表」。我不会猜下一笔。`;
-    const told = await notify('appointment_confirmed', chosen.employeePersonId, `${FRONT_CLAW}：店长已确认${chosen.customerName}的预约，请告诉顾客。`, chosen.appointmentId);
-    return `${FRONT_CLAW}：已确认${chosen.customerName}的预约。${told === 'sent' ? '已通知预约人。' : told === 'not_sent' ? '预约人通知未送达。' : '预约人通知结果未知，没有自动重发。'}`;
+    if (outcome === 'already') return `${chosen.customerName}的预约已经确认过。请发送「预约列表」查看还没确认的。我不会确认下一笔。`;
+    if (outcome !== 'confirmed') return '这一笔已经不在。请发送「预约列表」。我不会猜下一笔。';
+    const told = await notify('appointment_confirmed', chosen.employeePersonId, `店长已确认${chosen.customerName}的预约，请告诉顾客。`, chosen.appointmentId);
+    return `已确认${chosen.customerName}的预约。${told === 'sent' ? '已通知预约人。' : told === 'not_sent' ? '预约人通知未送达。' : '预约人通知结果未知，没有自动重发。'}`;
   }
 
   async function correctable(actor: Person): Promise<LedgerEntry[]> {
@@ -610,87 +610,87 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
     if (!current) return UNBOUND;
     const entries = await correctable(current);
     if (index === null) {
-      if (!entries.length) return `${FRONT_CLAW}：没有可改的业绩。`;
-      const lines = [`${FRONT_CLAW} 可改的业绩：`];
+      if (!entries.length) return '没有可改的业绩。';
+      const lines = ['可改的业绩：'];
       entries.forEach((entry, entryIndex) => lines.push(`${entryIndex + 1}. ${customerAmount(entry.customerName, entry.amount, entry.ownerName, entry.note)}`));
       lines.push('回复「更正 1 900」。');
       return lines.join('\n');
     }
-    if (!rest) return `${FRONT_CLAW}：第${index}笔要改成什么样？`;
+    if (!rest) return `第${index}笔要改成什么样？`;
     const entry = entries[index - 1];
-    if (!entry) return `${FRONT_CLAW}：没有这一笔。`;
+    if (!entry) return '没有这一笔。';
     let patch: EntryPatch;
     if (/^\d+(?:\.\d+)?(?:\s*(?:元|块|k|K|w|W|万|千))?$/.test(rest.trim())) {
       const parsedAmt = guardAmountTerm(rest.replace(/\s+/g, ''), 'free');
-      if (!parsedAmt.ok) return `${FRONT_CLAW}：金额我没看清。我不会猜。`;
+      if (!parsedAmt.ok) return '金额我没看清。我不会猜。';
       patch = { amount: parsedAmt.cents };
     }
     else {
       const parsed = parseEntryLine(rest);
-      if (!parsed || parsed.length !== 1) return `${FRONT_CLAW}：这一笔我没看清，请按「顾客 金额（员工）」发。我不会猜。`;
+      if (!parsed || parsed.length !== 1) return '这一笔我没看清，请按「顾客 金额（员工）」发。我不会猜。';
       const line = parsed[0]!;
       const people = await options.store.listPeople();
       const aliases = await options.store.listAliases(current.storeId);
       const owner = matchPerson(people, aliases, current.storeId, line.employeeName);
-      if (!owner) return `${FRONT_CLAW}：员工「${line.employeeName}」对不上，请说全名。我不会猜。`;
+      if (!owner) return `员工「${line.employeeName}」对不上，请说全名。我不会猜。`;
       patch = { customerName: line.customer, amount: line.amount, ownerPersonId: owner.personId, ownerName: owner.displayName, note: line.note };
     }
-    if (patch.amount !== undefined && (!Number.isSafeInteger(patch.amount) || patch.amount <= 0)) return `${FRONT_CLAW}：金额我没看清。我不会猜。`;
+    if (patch.amount !== undefined && (!Number.isSafeInteger(patch.amount) || patch.amount <= 0)) return '金额我没看清。我不会猜。';
     const saved = await options.store.reviseEntry(entry.entryId, patch, {
       revisionId: randomUUID(), editorPersonId: current.personId, reason: 'correction', createdAt: options.now().toISOString(),
     });
-    await pushManagers(current.storeId, current.personId, 'correction', `${FRONT_CLAW}：${current.displayName}改了${saved.ownerName}的业绩，现为 ${formatYuan(saved.amount)}元。`, saved.entryId);
-    return `${FRONT_CLAW}：已改好，并告诉店长。`;
+    await pushManagers(current.storeId, current.personId, 'correction', `${current.displayName}改了${saved.ownerName}的业绩，现为 ${formatYuan(saved.amount)}元。`, saved.entryId);
+    return '已改好，并告诉店长。';
   }
 
   async function dispute(actor: Person, index: number | null): Promise<string> {
     const current = await fresh(actor.accountId);
     if (!current) return UNBOUND;
     const entries = await options.store.listEntries({ storeId: current.storeId, businessDay: businessDay(), ownerPersonId: current.personId, status: 'confirmed' });
-    if (!entries.length) return `${FRONT_CLAW}：今天没有挂在你名下的业绩。`;
+    if (!entries.length) return '今天没有挂在你名下的业绩。';
     if (index === null && entries.length > 1) {
-      const lines = [`${FRONT_CLAW} 你名下有多笔：`];
+      const lines = ['你名下有多笔：'];
       entries.forEach((entry, entryIndex) => lines.push(`${entryIndex + 1}. ${customerAmount(entry.customerName, entry.amount, entry.ownerName, entry.note)}`));
       lines.push('回复「不是我的 1」。');
       return lines.join('\n');
     }
     const entry = entries[(index ?? 1) - 1];
-    if (!entry) return `${FRONT_CLAW}：没有这一笔。`;
+    if (!entry) return '没有这一笔。';
     await options.store.reviseEntry(entry.entryId, { disputed: true }, {
       revisionId: randomUUID(), editorPersonId: current.personId, reason: 'not-mine', createdAt: options.now().toISOString(),
     });
-    await pushManagers(current.storeId, current.personId, 'dispute', `${FRONT_CLAW}：${current.displayName}说${customerAmount(entry.customerName, entry.amount, entry.ownerName, entry.note)}不是自己的，先没删。`, entry.entryId);
-    return `${FRONT_CLAW}：已告诉店长，这笔先不动。`;
+    await pushManagers(current.storeId, current.personId, 'dispute', `${current.displayName}说${customerAmount(entry.customerName, entry.amount, entry.ownerName, entry.note)}不是自己的，先没删。`, entry.entryId);
+    return '已告诉店长，这笔先不动。';
   }
 
   async function handleDraft(actor: Person, draft: Draft, command: DraftCommand): Promise<string> {
     // M04/M05：员工窄入口草稿（报数/目标/更正/预约，带策略鉴权与提交锁）旧入口不能确认、取消或改写。
-    if (loopDraft(draft) || draft.payload.type === 'target' || draft.payload.type === 'correction') return `${FRONT_CLAW}：请从本人报数入口处理草稿。`;
+    if (loopDraft(draft) || draft.payload.type === 'target' || draft.payload.type === 'correction') return '请从本人报数入口处理草稿。';
     if (command.type === 'cancel') {
       draft.status = 'void';
       draft.voidNotice = 'sent';
       draft.closedAt = options.now().toISOString();
       await options.store.saveDraft(draft);
-      return `${FRONT_CLAW}：已取消，没入账。`;
+      return '已取消，没入账。';
     }
     if (command.type === 'confirm') return confirmOpen(actor, draft);
     if (draft.payload.type === 'appointment') {
       const items = [...draft.payload.items];
       if (command.type === 'remove') {
-        if (!items[command.index - 1]) return `${FRONT_CLAW}：没有这一笔。`;
+        if (!items[command.index - 1]) return '没有这一笔。';
         items.splice(command.index - 1, 1);
       } else if (command.type === 'edit') {
-        if (!command.rest) return `${FRONT_CLAW}：第${command.index}笔要改成什么样？`;
+        if (!command.rest) return `第${command.index}笔要改成什么样？`;
         const parsed = parseAppointmentUtterance(command.rest.startsWith('预约') ? command.rest : `预约 ${command.rest}`);
-        if (!parsed || !items[command.index - 1]) return `${FRONT_CLAW}：这一笔我没看清。我不会猜。`;
+        if (!parsed || !items[command.index - 1]) return '这一笔我没看清。我不会猜。';
         items[command.index - 1] = parsed;
-      } else return `${FRONT_CLAW}：这张是预约，回复「对」或「改 1」。`;
+      } else return '这张是预约，回复「对」或「改 1」。';
       if (!items.length) {
         draft.status = 'void';
         draft.voidNotice = 'sent';
         draft.closedAt = options.now().toISOString();
         await options.store.saveDraft(draft);
-        return `${FRONT_CLAW}：预约已取消。`;
+        return '预约已取消。';
       }
       draft.payload = { type: 'appointment', items };
       await options.store.saveDraft(draft);
@@ -699,18 +699,18 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
     const payload: ReportPayload = { type: 'report', added: [...draft.payload.added], missing: [...draft.payload.missing], skipped: draft.payload.skipped };
     if (command.type === 'pick') {
       const item = payload.added[command.index - 1];
-      if (!item) return `${FRONT_CLAW}：没有这一笔。`;
+      if (!item) return '没有这一笔。';
       const people = await options.store.listPeople();
       const aliases = await options.store.listAliases(draft.storeId);
       const person = matchPerson(people, aliases, draft.storeId, command.name);
-      if (!person) return `${FRONT_CLAW}：${command.name}在本店对不上，请说全名。我不会猜。`;
+      if (!person) return `${command.name}在本店对不上，请说全名。我不会猜。`;
       item.employeeId = person.personId;
       item.employeeName = person.displayName;
     } else if (command.type === 'edit') {
-      if (!payload.added[command.index - 1]) return `${FRONT_CLAW}：没有这一笔。`;
-      if (!command.rest) return `${FRONT_CLAW}：第${command.index}笔要改成什么样？把这一行发我。`;
+      if (!payload.added[command.index - 1]) return '没有这一笔。';
+      if (!command.rest) return `第${command.index}笔要改成什么样？把这一行发我。`;
       const parsed = parseEntryLine(command.rest);
-      if (!parsed) return `${FRONT_CLAW}：这一行我没看清，请按「顾客 金额（员工）」发。我不会猜。`;
+      if (!parsed) return '这一行我没看清，请按「顾客 金额（员工）」发。我不会猜。';
       const people = await options.store.listPeople();
       const aliases = await options.store.listAliases(draft.storeId);
       const replacement = parsed.map(entry => {
@@ -727,18 +727,18 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
       payload.added.splice(command.index - 1, 1, ...replacement);
     } else if (command.type === 'remove') {
       const missing = payload.missing[command.index - 1];
-      if (!missing) return `${FRONT_CLAW}：没有这一笔。`;
+      if (!missing) return '没有这一笔。';
       const current = await fresh(actor.accountId);
       if (!current) return UNBOUND;
       const entry = await options.store.getEntry(missing.entryId);
-      if (!entry || (current.tier === 'employee' && entry.reporterPersonId !== current.personId && entry.ownerPersonId !== current.personId)) return `${FRONT_CLAW}：这笔记不了。`;
+      if (!entry || (current.tier === 'employee' && entry.reporterPersonId !== current.personId && entry.ownerPersonId !== current.personId)) return '这笔记不了。';
       await options.store.reviseEntry(entry.entryId, { status: 'voided' }, {
         revisionId: randomUUID(), editorPersonId: current.personId, reason: 'resend-remove', createdAt: options.now().toISOString(),
       });
       payload.missing.splice(command.index - 1, 1);
       await options.store.saveDraft({ ...draft, payload });
-      await pushManagers(draft.storeId, current.personId, 'correction', `${FRONT_CLAW}：${current.displayName}删了${customerAmount(entry.customerName, entry.amount, entry.ownerName, entry.note)}。`, entry.entryId);
-      return `${FRONT_CLAW}：已删，并告诉店长。`;
+      await pushManagers(draft.storeId, current.personId, 'correction', `${current.displayName}删了${customerAmount(entry.customerName, entry.amount, entry.ownerName, entry.note)}。`, entry.entryId);
+      return '已删，并告诉店长。';
     }
     const storeName = (await options.store.listPeople()).find(person => person.storeId === draft.storeId)?.storeName ?? '';
     await options.store.saveDraft({ ...draft, payload });
@@ -749,10 +749,9 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
     const current = await fresh(actor.accountId);
     if (!current) return UNBOUND;
     if (output.type === 'chat') {
-      const text = output.text.trim();
-      return text.startsWith(FRONT_CLAW) ? text : `${FRONT_CLAW}：${text}`;
+      return output.text.trim();
     }
-    if (!toolsFor(current.tier).includes(output.name as AssistantToolName)) return `${FRONT_CLAW}：这个我不能办。`;
+    if (!toolsFor(current.tier).includes(output.name as AssistantToolName)) return '这个我不能办。';
     if (output.name === 'report_numbers') {
       const validated = validateReportFields(output.fields);
       if (!validated.ok) return ASK;
@@ -764,10 +763,10 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
     if (output.name === 'get_summary') return (await tools.getSummary(current.accountId)).reply;
     if (output.name === 'submit_appointment') {
       const parsed = validateAppointmentFields(output.fields);
-      if (!parsed.ok) return `${FRONT_CLAW}：预约没说清，请补顾客和时间。我不会猜。`;
+      if (!parsed.ok) return '预约没说清，请补顾客和时间。我不会猜。';
       return stageAppointment(current.accountId, parsed.item);
     }
-    return `${FRONT_CLAW}：这个我不能办。`;
+    return '这个我不能办。';
   }
 
   async function handleUnified(input: { memberId: string; text: string; signal: AbortSignal; deadline: number }, forbidden: string[]): Promise<HandleResult> {
@@ -794,7 +793,7 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
     if (text === '预约结果') { say(await explainAppointments(actor)); return finish(); }
     if (text === '预约列表') {
       const current = await fresh(actor.accountId);
-      if (!current || (current.tier !== 'manager' && current.tier !== 'owner')) { say(`${FRONT_CLAW}：预约列表只有店长能确认。`); return finish(); }
+      if (!current || (current.tier !== 'manager' && current.tier !== 'owner')) { say('预约列表只有店长能确认。'); return finish(); }
       say((await appointmentList(current.storeId)).text);
       return finish();
     }
@@ -884,7 +883,7 @@ export function createWecomBotHandler(options: WecomBotHandlerOptions) {
     });
     if (input.signal.aborted) return finish();
     if (performance.now() >= input.deadline) {
-      say(`${FRONT_CLAW}：这次处理超时了，请再发一次。`);
+      say('这次处理超时了，请再发一次。');
       return finish();
     }
     say(await applyModel(current, output));

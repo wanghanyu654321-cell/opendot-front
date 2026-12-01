@@ -428,18 +428,18 @@ const DEFAULT_LEASE_MS = 30_000;
 const DEFAULT_RENEW_MS = 10_000;
 
 export const BRIDGE_UNBOUND_REPLY =
-  'Front Claw：还没绑定你的身份，我先不办。请让管理员绑定后再发。';
+  '还没绑定你的身份，我先不办。请让管理员绑定后再发。';
 export const BRIDGE_INCOMPLETE_PROFILE_REPLY =
-  'Front Claw：你的员工姓名或所属门店档案不完整，我先不办。请让管理员补全后再发。';
+  '你的员工姓名或所属门店档案不完整，我先不办。请让管理员补全后再发。';
 export const BRIDGE_STALE_CONSUMER_REPLY =
-  'Front Claw：本实例已不再负责这条消息，没有写入。';
+  '本实例已不再负责这条消息，没有写入。';
 export const BRIDGE_EXECUTION_FAILED_REPLY =
-  'Front Claw：店务处理遇到异常，没有写入任何账目，请稍后再发。';
+  '店务处理遇到异常，没有写入任何账目，请稍后再发。';
 export const BRIDGE_AGENT_GUARDRAIL_DENIED_REPLY =
-  'Front Claw：目标岗位 Agent 未通过安全权限校验（已拦截高危工具或宿主机权限），已拒绝放行。';
+  '目标岗位 Agent 未通过安全权限校验（已拦截高危工具或宿主机权限），已拒绝放行。';
 
 const MANAGER_REVIEW_DENIED_REPLY =
-  'Front Claw：店长经营复盘仅对本店店长或老板开放，你当前没有这项权限。没有读取或写入任何账目。';
+  '店长经营复盘仅对本店店长或老板开放，你当前没有这项权限。没有读取或写入任何账目。';
 
 export const SAFE_MARKETING_DISALLOWED_TOOLS = [
   'Bash',
@@ -564,6 +564,7 @@ interface FrontClawEntryModule {
 
 interface FrontClawLoopModule {
   ACCESS_DENIED: string;
+  ACCESS_CONFIG_ERROR?: string;
   DENIED: string;
   STALE_CONSUMER: string;
 }
@@ -1398,6 +1399,7 @@ function canonicalDenial(
   if (result.replies.length !== 1) return undefined;
   return [
     mods.loop.ACCESS_DENIED,
+    mods.loop.ACCESS_CONFIG_ERROR,
     mods.loop.DENIED,
     mods.entry.MARKETING_UNAVAILABLE,
     mods.loop.STALE_CONSUMER,
@@ -1546,7 +1548,7 @@ export async function createWeComFrontClawBridge(
       ? { onEmployeeTrace: options.onEmployeeTrace }
       : {}),
     model: {
-      complete: async () => ({ type: 'chat', text: 'Front Claw 在。' }),
+      complete: async () => ({ type: 'chat', text: '在的。' }),
     },
     send: async ({
       toPersonId,
@@ -2465,7 +2467,7 @@ export async function createWeComFrontClawBridge(
     // A refusal may contain directory names. Its presentation never exempts it from the gate.
     const failed =
       (result.state !== undefined && result.state !== 'completed') ||
-      result.replies.some((reply) => reply.startsWith('Front Claw：不能做——'));
+      result.replies.some((reply) => reply.startsWith('不能做——'));
     return {
       kind: failed ? 'failed' : 'handled',
       ...(proof || failed || result.target === 'store'

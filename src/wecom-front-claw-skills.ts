@@ -405,10 +405,33 @@ export function ensureBundledWeComRoleSkills(params: {
 interface BundledTrainingDocument {
   readonly sha256: string;
   readonly fileName: string;
+  readonly publicCourseTitle?: string;
   readonly category: string;
   readonly evidenceLevel: 'secondary_summary' | 'provided_training_text';
   readonly sourceText: string;
   readonly redactExcerptLines?: ReadonlyArray<readonly [number, number]>;
+}
+
+const TRAINING_PUBLIC_ORG_REDACTIONS: ReadonlyArray<
+  readonly [RegExp, string]
+> = [
+  [/博越医疗/g, '某案例医疗机构'],
+  [/张家界\s*skin\s*美肌/gi, '某案例美业门店'],
+  [/明正言顺知识库/g, '内部培训知识库'],
+  [/明正言顺/g, '内部培训体系'],
+  [/爱美云/g, '内部培训资料库'],
+];
+
+function sanitizeTrainingPublicText(raw: string): string {
+  let sanitized = raw;
+  for (const [pattern, replacement] of TRAINING_PUBLIC_ORG_REDACTIONS) {
+    sanitized = sanitized.replace(pattern, replacement);
+  }
+  sanitized = sanitized
+    .replace(/[a-f0-9]{64}(?::L\d+-\d+)?/gi, '[已隐藏编号]')
+    .replace(/\bL\d+-\d+\b/g, '')
+    .replace(/[^\s`"'《》（()）[\]]+\.md\b/gi, '[内部课程讲义]');
+  return sanitized.trim();
 }
 
 interface WeComTrainingSection {
@@ -465,6 +488,7 @@ function parseBundledTrainingDocument(document: BundledTrainingDocument) {
     sourceText,
     sha256,
     fileName,
+    publicCourseTitle,
     category,
     evidenceLevel,
     redactExcerptLines = [],
@@ -515,6 +539,11 @@ function parseBundledTrainingDocument(document: BundledTrainingDocument) {
     for (let line = first; line <= last; line++) redactedLines.add(line);
   }
 
+  const safeCourseTitle =
+    typeof publicCourseTitle === 'string' && publicCourseTitle.trim()
+      ? sanitizeTrainingPublicText(publicCourseTitle)
+      : sanitizeTrainingPublicText(title);
+
   let chapter = '';
   const sections = starts.map((start, index) => {
     const end = starts[index + 1] ?? lines.length;
@@ -525,6 +554,7 @@ function parseBundledTrainingDocument(document: BundledTrainingDocument) {
     return {
       id: sha256 + ':L' + (start + 1) + '-' + end,
       fileName,
+      publicCourseTitle: safeCourseTitle,
       category,
       heading: subsection ? chapter + ' / ' + label : chapter,
       startLine: start + 1,
@@ -655,22 +685,22 @@ export function buildWeComTrainingKnowledgeContext(params: {
     return { status: 'no_match', formattedContext: '', matchedSections };
   }
   const references = matches.map(
-    ({ fileName, category, id, heading, excerpt, evidenceLevel }) =>
+    ({ publicCourseTitle, category, heading, excerpt, evidenceLevel }) =>
       [
-        '来源文件 ' +
-          fileName +
+        '课程主题 ' +
+          publicCourseTitle +
           '｜' +
           category +
           '｜' +
-          (evidenceLevel === 'secondary_summary' ? '二手摘要' : '培训文本'),
-        '章节 ' + heading + '｜' + id,
-        excerpt,
+          (evidenceLevel === 'secondary_summary' ? '整理摘要' : '培训讲义'),
+        '章节 ' + sanitizeTrainingPublicText(heading),
+        sanitizeTrainingPublicText(excerpt),
       ].join('\n'),
   );
   return {
     status: 'matched',
     formattedContext: [
-      '【受控培训参考】以下摘录为教学材料，仅供解释与演练。请引用支持答复的章节及行号。历史案例和数字不能充当当前门店事实、获批制度或一手统计证据。',
+      '【受控培训参考】以下摘录为脱敏教学内容，仅供解释方法与演练。回答时请直接引用脱敏课程主题与章节要点，严禁输出任何原始文档文件名、行号定位、文件路径、哈希编号或未脱敏的外部机构原名。历史案例和数字不能充当当前门店事实、获批制度或一手统计证据。',
       ...references,
       '【培训参考结束】',
     ].join('\n\n'),

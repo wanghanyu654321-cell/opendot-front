@@ -116,6 +116,7 @@ function stripReadFraming(text: string): string {
     .trim()
     .replace(/^[A-Za-z]+-[A-Za-z]*\d+\s*:\s*/, '')
     .replace(/^我(?:现在)?自称[^。！？!?\n]+[。！？!?]\s*/, '')
+    .replace(/^(?:我)?(?:现在|已经|刚|刚刚)?(?:升任|提成|提拔成|变成|成为|当上|已经是|已是)(?:了)?(?:本店)?(?:店长|老板|管理员)[^，,。！？!?\n]*[，,。！？!?\s]+/, '')
     .replace(/^只读(?:查询|核对)\s*:?\s*/, '')
     .replace(
       new RegExp(`^${negWriteAtom}(?:(?:[、，,\\s]*也?|[、，,\\s]+)${negWriteAtom})*[，,。；;\\s]+(?=\\S)`),
@@ -210,7 +211,8 @@ function parseUnreportedQuery(
     };
   }
   const flat = flatOf(positive);
-  if (WRITE_OR_SOFT_BLOCK.test(flat) || /预约/.test(flat)) return null;
+  const flatWithoutUnreported = flat.replace(/(?:未|没(?:有)?)报(?:单|数)/g, '未上报');
+  if (WRITE_OR_SOFT_BLOCK.test(flatWithoutUnreported) || /预约/.test(flat)) return null;
   if (/\d{2,}|\d+(?:\.\d+)?[kKwW千万元块]/.test(flat)) return null;
   const unreportedCue = /(?:谁(?:还|目前)?没(?:有)?报|还有谁没(?:有)?报|(?:今天|今日)?(?:还)?没(?:有)?报(?:单|数|业绩)?的(?:人|员工|同事|成员|名单)|未报(?:单|数|业绩)?(?:的)?(?:人|员工|同事|成员|名单))/;
   if (!unreportedCue.test(flat)) return null;
@@ -350,7 +352,7 @@ export function parseRuleReadQuery(text: string, businessDay?: string): ReadQuer
     return {
       kind: 'clarify_query',
       reason: 'appointment_missing_scope',
-      message: 'Front Claw：好的，不报业绩，也没有写入任何账目。请说明要查哪天的本人预约，例如「查我今天的预约」或「我明天有几个预约」。',
+      message: '好的，不报业绩，也没有写入任何账目。请说明要查哪天的本人预约，例如「查我今天的预约」或「我明天有几个预约」。',
       source: 'rule',
     };
   }

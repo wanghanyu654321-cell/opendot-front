@@ -17,7 +17,7 @@ describe('D139 新客户首报只问一句，不附草稿', () => {
     const w = await worldM05();
     const before = JSON.stringify(await w.snapshot());
     const r = await w.call('m-zhao', '赵美丽：680');
-    expect(r).toBe('Front Claw：是新客户「赵美丽」吗？');
+    expect(r).toBe('是新客户「赵美丽」吗？');
     expect(r).not.toMatch(/还没入账|操作号|回复「对」/);
     const snap = await w.snapshot();
     expect(JSON.stringify(snap)).toBe(before);
@@ -26,7 +26,7 @@ describe('D139 新客户首报只问一句，不附草稿', () => {
 
   it('回「是」才出带「客户：赵美丽」的草稿；此时名字还不算已知', async () => {
     const w = await worldM05();
-    expect(await w.call('m-zhao', '赵美丽：680')).toBe('Front Claw：是新客户「赵美丽」吗？');
+    expect(await w.call('m-zhao', '赵美丽：680')).toBe('是新客户「赵美丽」吗？');
     const draft = await w.call('m-zhao', '是');
     expect(draft).toMatch(/还没入账/);
     expect(draft).toMatch(/\n客户：赵美丽\n/);
@@ -38,13 +38,13 @@ describe('D139 新客户首报只问一句，不附草稿', () => {
 
   it('回「是」之后不回「对」（取消草稿），再报同一个名字要再问一次', async () => {
     const w = await worldM05();
-    expect(await w.call('m-zhao', '钱多多：500')).toBe('Front Claw：是新客户「钱多多」吗？');
+    expect(await w.call('m-zhao', '钱多多：500')).toBe('是新客户「钱多多」吗？');
     expect(await w.call('m-zhao', '是')).toMatch(/还没入账/);
     expect(await w.call('m-zhao', '取消')).toMatch(/已取消|没有入账/);
     const known = await collectKnownCustomerNames(w.base, 's-b');
     expect(known.has('钱多多')).toBe(false);
     const again = await w.call('m-zhao', '钱多多：500');
-    expect(again).toBe('Front Claw：是新客户「钱多多」吗？');
+    expect(again).toBe('是新客户「钱多多」吗？');
     expect(again).not.toMatch(/还没入账/);
   });
 
@@ -54,7 +54,7 @@ describe('D139 新客户首报只问一句，不附草稿', () => {
     for (const ans of ['不是', '好的', '嗯']) {
       const w = await worldM05();
       const before = JSON.stringify(await w.snapshot());
-      expect(await w.call('m-zhao', '周雅琴：300')).toBe('Front Claw：是新客户「周雅琴」吗？');
+      expect(await w.call('m-zhao', '周雅琴：300')).toBe('是新客户「周雅琴」吗？');
       const r = await w.call('m-zhao', ans);
       expect(r, ans).toMatch(/没有记|没有写入/); // D172：否定固定回复为「好的，这条没有记。」
       expect(r, ans).not.toMatch(/还没入账/);
@@ -78,7 +78,7 @@ describe('D139 补充：名字只在确认入账后进本店名单', () => {
   it('回「是」、回「对」入账之后，隔日再报同一个名字直接出草稿（不再问是新客户）', async () => {
     let t = NOW.getTime();
     const w = await worldM05({ now: () => new Date(t += 1000) });
-    expect(await w.call('m-zhao', '赵美丽：680')).toBe('Front Claw：是新客户「赵美丽」吗？');
+    expect(await w.call('m-zhao', '赵美丽：680')).toBe('是新客户「赵美丽」吗？');
     expect(await w.call('m-zhao', '是')).toMatch(/还没入账/);
     expect(await w.call('m-zhao', '对')).toMatch(/已入账/);
     const booked = (await w.snapshot()).entries.filter(e => e.businessDay === '2026-11-12' && e.customerName === '赵美丽' && e.status === 'confirmed');
@@ -97,7 +97,7 @@ describe('D139 补充：名字只在确认入账后进本店名单', () => {
 
   it('回「是」、回「对」入账后，同一天再报同名走 D131 二选一，不再问是新客户（D131 口径不变）', async () => {
     const w = await worldM05();
-    expect(await w.call('m-zhao', '赵美丽：680')).toBe('Front Claw：是新客户「赵美丽」吗？');
+    expect(await w.call('m-zhao', '赵美丽：680')).toBe('是新客户「赵美丽」吗？');
     expect(await w.call('m-zhao', '是')).toMatch(/还没入账/);
     expect(await w.call('m-zhao', '对')).toMatch(/已入账/);
     const again = await w.call('m-zhao', '赵美丽：200');
@@ -109,7 +109,7 @@ describe('D139 补充：名字只在确认入账后进本店名单', () => {
 
   it('回「是」、回「对」之后把单作废，名字不再算已知，再报要再问', async () => {
     const w = await worldM05();
-    expect(await w.call('m-zhao', '钱多多：500')).toBe('Front Claw：是新客户「钱多多」吗？');
+    expect(await w.call('m-zhao', '钱多多：500')).toBe('是新客户「钱多多」吗？');
     expect(await w.call('m-zhao', '是')).toMatch(/还没入账/);
     expect(await w.call('m-zhao', '对')).toMatch(/已入账/);
     expect((await collectKnownCustomerNames(w.base, 's-b')).has('钱多多')).toBe(true);
@@ -120,7 +120,7 @@ describe('D139 补充：名字只在确认入账后进本店名单', () => {
     expect(after.every(e => e.status === 'voided')).toBe(true);
     expect((await collectKnownCustomerNames(w.base, 's-b')).has('钱多多')).toBe(false);
     const again = await w.call('m-zhao', '钱多多：500');
-    expect(again).toBe('Front Claw：是新客户「钱多多」吗？');
+    expect(again).toBe('是新客户「钱多多」吗？');
     expect(again).not.toMatch(/还没入账/);
   });
 
@@ -131,7 +131,7 @@ describe('D139 补充：名字只在确认入账后进本店名单', () => {
     expect((await collectKnownCustomerNames(w.base, 's-a')).has('赵美丽')).toBe(true);
     expect((await collectKnownCustomerNames(w.base, 's-b')).has('赵美丽')).toBe(false);
     const r = await w.call('m-zhao', '赵美丽：680');
-    expect(r).toBe('Front Claw：是新客户「赵美丽」吗？');
+    expect(r).toBe('是新客户「赵美丽」吗？');
     expect(r).not.toMatch(/还没入账/);
   });
 });

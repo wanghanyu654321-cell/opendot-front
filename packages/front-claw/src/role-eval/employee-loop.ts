@@ -42,7 +42,7 @@ import { customerNameConflicts } from './customer-conflict.js';
 import { advancePendingSlot, expiredPendingView, pendingConfirmationReminder, pendingExpired, reportLabels, type SavedNewCustomerAsk, type PendingReportAdmission } from './pending-slot.js';
 import { validateModelChain, isReadOnlyQuery, type ModelClassification } from './model-classify.js';
 import { modelReportCandidate } from './model-report-candidate.js';
-import { oralProjectReportLine } from './intent-router.js';
+import { oralProjectReportLine, stripExplicitStandardRowLabel } from './intent-router.js';
 import {
   HOLD_PENDING_EMPTY_REPLY,
   HOLD_PENDING_KEEP_REPLY,
@@ -82,8 +82,8 @@ interface Tag { access?: Access }
 /** R18 / D157：原 shouldHandCompoundToModel（改账/预约/目标/宣传/复述保留草稿）已删除——复合句一律整句先问，由单闸判定。 */
 
 const newerPendingReply = (labels: string[]) => labels.map(label => `上一笔已作废，新的一笔「${label}」请看清后再回「对」。`).join('\n');
-export const REPORT_HINT = 'Front Claw：请发标准清单，例如「11号测试A店\n380（小林）」，括号里写业绩归属的本店员工；可发送「我的进度」。没有写入任何账目。';
-export const STALE_CONSUMER = 'Front Claw：本实例已不再负责这条消息，没有写入。';
+export const REPORT_HINT = '请发标准清单，例如「11号测试A店\n380（小林）」，括号里写业绩归属的本店员工；可发送「我的进度」。没有写入任何账目。';
+export const STALE_CONSUMER = '本实例已不再负责这条消息，没有写入。';
 export interface EmployeeTrace {
   messageId: string; operationId?: string; elapsedMs: number;
   outcome: 'reply' | 'unavailable'; ledgerSettled: boolean;
@@ -118,13 +118,13 @@ function reminderState(notice: Notification): string {
 }
 /** M04 重发判定键：同店同日同归属人同金额同客户同备注。 */
 const dupKey = (item: { ownerPersonId: string; amount: number; customer: string | null; note: string }) => JSON.stringify([item.ownerPersonId, item.amount, item.customer, item.note]);
-const AMBIGUOUS_RECENT = 'Front Claw：“刚才那笔”对应的入账不唯一（同一时刻有多批），无法确定，没有写入；请查「入账结果」后找店长更正。';
-const CONFLICT = 'Front Claw：对象在你确认前已被改动（可能别人刚改过或刚入账），这次没有写入，请重新发起。';
-const NO_DRAFT = 'Front Claw：没有待确认的本人草稿，请先发送报数清单。';
+const AMBIGUOUS_RECENT = '“刚才那笔”对应的入账不唯一（同一时刻有多批），无法确定，没有写入；请查「入账结果」后找店长更正。';
+const CONFLICT = '对象在你确认前已被改动（可能别人刚改过或刚入账），这次没有写入，请重新发起。';
+export const NO_DRAFT = '当前没有待确认的草稿，请先发报单内容或预约信息。';
 /** D143：过期草稿回「对」的固定回复；请重新报，未入账。 */
-export const DRAFT_EXPIRED_REREPORT = 'Front Claw：这笔已过期，请重新报。（未入账）';
+export const DRAFT_EXPIRED_REREPORT = '这笔已过期，请重新报。（未入账）';
 /** R18 / D160：重复回「对」只回这一句；不含「已入账」，也不多记一笔。 */
-export const ALREADY_CONFIRMED_TEXT = 'Front Claw：这笔已经入账了，不用重复确认。';
+export const ALREADY_CONFIRMED_TEXT = '这笔已经入账了，不用重复确认。';
 export const ALREADY_SETTLED_REPLY = (_id?: string) => ALREADY_CONFIRMED_TEXT;
 const d160Key = (personId: string, sessionId: string) => `employee-loop:d160-last-confirm:${personId}:${sessionId}`;
 export const d175InterleavedKey = (personId: string, sessionId: string) => `employee-loop:d175-interleaved:${personId}:${sessionId}`;
@@ -132,14 +132,19 @@ export const D175_INTERLEAVED_GUIDANCE =
   '刚才穿插了其他对话，为避免误入账，单字「对」或裸「确认」暂不直接确认；请回复「确认入账」或「全部确认」入账，或回复「取消」。';
 export const isExplicitConfirmCommand = (text: string): boolean => text === '确认入账' || text === '确认认账' || text === '全部确认';
 const isConfirmCommand = (text: string): boolean => text === '对' || isExplicitConfirmCommand(text);
-export const DENIED = 'Front Claw：仅支持本人或同店同事的报数、本人确认与进度；当前身份或对象不符合要求（跨店不能代报），没有写入。';
+const isSoftConfirmWord = (text: string): boolean => /^(?:对的|确认|确认下|确认一下)[。.!！~～]*$/.test(text.normalize('NFKC').trim());
+export const DENIED = '仅支持本人或同店同事的报数、本人确认与进度；当前身份或对象不符合要求（跨店不能代报），没有写入。';
 /** R7：找店长改——只提示、零写入。 */
-export const ASK_MANAGER_HINT = 'Front Claw：请联系本店店长修改已有的那笔单。这条不会改账，也没有写入。';
-export const PEER_ENTRY_HINT = 'Front Claw：那笔是别人报的，请找店长改。没有写入。';
+export const ASK_MANAGER_HINT = '请联系本店店长修改已有的那笔单。这条不会改账，也没有写入。';
+export const PEER_ENTRY_HINT = '那笔是别人报的，请找店长改。没有写入。';
 
-const DISABLED = 'Front Claw：本人报数未启用，已有账目和草稿保留。';
-/** M03：策略拒绝或配置异常。不区分原因，也不透露对象是否存在。 */
-export const ACCESS_DENIED = 'Front Claw：当前权限不允许这项操作（或权限配置异常），没有读取或写入任何数据。';
+const DISABLED = '本人报数未启用，已有账目和草稿保留。';
+/** M03：正常权限不足（面向员工/店长不含技术告警词）。 */
+export const ACCESS_DENIED = '你当前没有这项操作权限，没有读取或写入任何数据。';
+/** M03：仅在策略缺失、损坏或高水位回退等真实配置异常时返回。 */
+export const ACCESS_CONFIG_ERROR = '权限配置异常，暂无法办理，请联系管理员处理。没有读取或写入任何数据。';
+const isPolicyConfigFailure = (reason?: string): boolean =>
+  reason === 'no_policy' || reason === 'broken_policy' || reason === 'stale_policy';
 function yuanAmt(n: number | undefined): string { return n === undefined ? '' : formatYuan(n); }
 const OWNER_CANNOT_REPORT = cannot('老板不能报单');
 
@@ -157,14 +162,14 @@ function formatDuplicateChoice(choice: NonNullable<import('./performance-store.j
   if (visible.length === 0 && peers.length > 0) {
     const n = peers.length;
     const who = n === 1 ? '这位客户今天已有一笔别人报的单' : `这位客户今天已有 ${n} 笔别人报的单`;
-    return `Front Claw：${who}。\n请回复「新增一笔」把它作为今天的另一笔，或回复「找店长改」（不会改账，会告诉你怎么找店长），或回「取消」。不要直接回「对」。`;
+    return `${who}。\n请回复「新增一笔」把它作为今天的另一笔，或回复「找店长改」（不会改账，会告诉你怎么找店长），或回「取消」。不要直接回「对」。`;
   }
   const lines = visible.map(formatFull);
   const peerNote = peers.length ? `\n另有 ${peers.length} 笔别人报的单（不显示金额和归属），要改请回复「找店长改」。` : '';
   const first = visible[0]?.index ?? 1;
   const amend = visible.length ? `或回复「改 ${first}」改已有的那笔（改成 ${amt}元），` : '';
   const managerOpt = peers.length ? '或回复「找店长改」，' : '';
-  return `Front Claw：${choice.reason}\n本店今天已有记录：\n${lines.join('\n')}${peerNote}\n请回复「新增一笔」把它作为今天的另一笔，${amend}${managerOpt}或回「取消」。不要直接回「对」。`;
+  return `${choice.reason}\n本店今天已有记录：\n${lines.join('\n')}${peerNote}\n请回复「新增一笔」把它作为今天的另一笔，${amend}${managerOpt}或回「取消」。不要直接回「对」。`;
 }
 function formatReportTime(iso: string): string {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
@@ -219,14 +224,14 @@ function readAppointmentTimeAsk(raw: string | null): AppointmentTimeAsk | null {
 }
 const DONT_REGISTER = /不用登记|不要登记|不用改单|不要改单|不用改(?:单|了)?|别登记|不用办|不要办|只是?吐槽|我就吐槽|我就说说/;
 
-const NOT_FOUND_OR_DENIED = 'Front Claw：查不到，或你没有权限查看。';
+const NOT_FOUND_OR_DENIED = '查不到，或你没有权限查看。';
 class AccessRevoked extends Error { constructor() { super('access_revoked'); } }
 /** R2：预检后策略被改（版本变化），本次未入账，草稿仍待确认。 */
-export const POLICY_CHANGED = 'Front Claw：权限配置刚刚更新，这次没有入账，草稿还在；请按新权限重新回复「对」确认（无权限则会被拒绝）。';
+export const POLICY_CHANGED = '权限配置刚刚更新，这次没有入账，草稿还在；请按新权限重新回复「对」确认（无权限则会被拒绝）。';
 const pinnedVersion = new WeakMap<object, number>();
 const gateReasons = new WeakMap<object, string>();
 
-export const STORE_HOURS_BROKEN = 'Front Claw：本店营业时间配置异常（时区或打烊时间），这次没有读取或写入，请联系管理员。';
+export const STORE_HOURS_BROKEN = '本店营业时间配置异常（时区或打烊时间），这次没有读取或写入，请联系管理员。';
 /**
  * M01 的窄入口：业务事务仍由 PerformanceStore 承担，不运行旧入口的全局维护。
  * R1（M06-06）：按提交人门店读营业配置（时区/打烊），同一配置复用同一个处理核心；配置损坏 → 不读写。
@@ -358,30 +363,30 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
   }
   function resultText(draft: Draft): string {
     const payload = draft.payload;
-    if (draft.status === 'confirmed') return meta(draft)?.finalReply ?? 'Front Claw：已入账，可查本人进度。';
+    if (draft.status === 'confirmed') return meta(draft)?.finalReply ?? '已入账，可查本人进度。';
     if (draft.status === 'void') {
       if ('outcome' in payload && payload.outcome === 'conflict') return CONFLICT;
-      if (payload.type === 'appointment' && payload.outcome === 'duplicate') return 'Front Claw：同样的预约已经登记过（另一条消息先确认了），这次没有重复登记。发「我的预约」可查预约号。';
-      return payload.type === 'report' ? 'Front Claw：这张本人草稿已取消，没有入账。' : 'Front Claw：这张草稿已取消，没有写入。';
+      if (payload.type === 'appointment' && payload.outcome === 'duplicate') return '同样的预约已经登记过（另一条消息先确认了），这次没有重复登记。发「我的预约」可查预约号。';
+      return payload.type === 'report' ? '这张本人草稿已取消，没有入账。' : '这张草稿已取消，没有写入。';
     }
-    if (draft.status === 'confirming') return `Front Claw：结果未知，请查「入账结果 ${draft.draftId}」，或重发原确认消息。`;
-    const tail = `操作号 ${draft.draftId}，回复「对」或「取消」。`;
+    if (draft.status === 'confirming') return '结果未知，请发「入账结果」查询，或重发原确认消息。';
+    const tail = '请核对后回复「对」或「取消」。';
     if (payload.type === 'target') {
       const t = payload.target;
       const label = t.kind === 'store' ? `${t.storeName} ${t.periodMonth} 门店月目标` : `${t.storeName} ${t.personName} ${t.periodMonth} 月目标`;
-      return `Front Claw：目标还没生效：${label} ${formatYuan(t.amount)}元（原${payload.before ? ` ${formatYuan(payload.before.amount)}元` : '未设置'}）。\n${tail}`;
+      return `目标还没生效：${label} ${formatYuan(t.amount)}元（原${payload.before ? ` ${formatYuan(payload.before.amount)}元` : '未设置'}）。\n${tail}`;
     }
     if (payload.type === 'appointment') {
       const item = payload.items[0]!;
       const who = payload.recipient ? `登记后提醒指定店长 ${payload.recipient.name}（仅提醒，无需回复）` : '登记后不排店长提醒（未配置指定店长、对方不能接收，或你就是指定店长），预约照样成立';
-      return `Front Claw：预约还没登记：${payload.storeName ? `${payload.storeName} ` : ''}${describeWhen({ date: item.date!, time: item.time! })}，顾客 ${item.customer}${item.note ? `，项目 ${item.note}` : ''}。\n${who}。\n${tail}`;
+      return `预约还没登记：${payload.storeName ? `${payload.storeName} ` : ''}${describeWhen({ date: item.date!, time: item.time! })}，顾客 ${item.customer}${item.note ? `，项目 ${item.note}` : ''}。\n${who}。\n${tail}`;
     }
     if (payload.type === 'correction') {
       if (payload.awaitingPick) {
         const listed = payload.awaitingPick.listed.map(row =>
           `${row.index}. ${row.customerName ?? '（无客户名）'} ${formatYuan(row.amount ?? 0)}元，报于 ${formatReportTime(row.reportedAt ?? '')}（营业日 ${row.businessDay}，归属 ${row.ownerName ?? ''}）`);
         const first = payload.awaitingPick.listed[0]?.index ?? 1;
-        return `Front Claw：${payload.awaitingPick.reason}\n你今天已报：\n${listed.join('\n')}\n请回复「改 ${first}」指定要改哪一笔（改成 ${formatYuan(payload.awaitingPick.newAmount)}元），或回「取消」。`;
+        return `${payload.awaitingPick.reason}\n你今天已报：\n${listed.join('\n')}\n请回复「改 ${first}」指定要改哪一笔（改成 ${formatYuan(payload.awaitingPick.newAmount)}元），或回「取消」。`;
       }
       const lines = payload.changes.map(change => {
         const customer = change.customerName ?? '';
@@ -391,7 +396,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         return `${identity}\n改为：${customer} ${yuanAmt(change.patch.amount)}元\n${change.ownerName}（${change.businessDay}）${formatYuan(change.before.amount)}元 → ${yuanAmt(change.patch.amount)}元`;
       });
       const head = payload.action === 'withdraw' ? `还没撤回：将作废以下 ${payload.changes.length} 笔，作废后不再计入业绩` : '还没改账（请核对原记录，不对请回「取消」）';
-      return `Front Claw：${head}：\n${lines.join('\n')}\n${tail}`;
+      return `${head}：\n${lines.join('\n')}\n${tail}`;
     }
     if (payload.type === 'report' && payload.awaitingDuplicateChoice) {
       return formatDuplicateChoice(payload.awaitingDuplicateChoice);
@@ -406,7 +411,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
     };
     const dup = payload.type === 'report' && payload.duplicates?.length
       ? `\n另有 ${payload.duplicates.length} 笔与今天已入账相同，已跳过：${payload.duplicates.map(item => `客户：${item.customer?.trim() || '（未写）'} ${item.employeeName} ${formatYuan(item.amount)}元`).join('、')}（如确是新的一笔，请在客户名或备注里写明区别后重发）` : '';
-    return `Front Claw：还没入账${proxy}，${draft.businessDay}：\n${items.map(item => formatReportLine(item)).join('\n')}${dup}\n${tail}`;
+    return `还没入账${proxy}，${draft.businessDay}：\n${items.map(item => formatReportLine(item)).join('\n')}${dup}\n${tail}`;
   }
   function interleavedConfirmGuardReply(draft: Draft): string {
     const payload = draft.payload;
@@ -421,7 +426,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
     } else {
       summary = payload.changes.map(c => `${c.customerName ?? '（未写）'} ${formatYuan(c.before.amount)}元${c.patch.amount !== undefined ? ` → ${formatYuan(c.patch.amount)}元` : '（作废）'}`).join('；');
     }
-    return `Front Claw：${D175_INTERLEAVED_GUIDANCE}\n待确认内容：${summary}\n操作号 ${draft.draftId}。`;
+    return `${D175_INTERLEAVED_GUIDANCE}\n待确认内容：${summary}`;
   }
   /** M04：今天本店已入账（未撤回）的行按多重集合抵扣：重发不增、追加只记新增、一份清单里同金额两笔都保留。 */
   async function splitDuplicates(storeId: string, businessDay: string, items: readonly ReportDraftItem[]): Promise<{ fresh: ReportDraftItem[]; duplicates: ReportDraftItem[] }> {
@@ -452,7 +457,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
   async function finishReport(draft: Draft, actor?: Person, input?: EmployeeMessage): Promise<{ saved: Draft; changed: boolean }> {
     if (draft.payload.type !== 'report') throw Error('employee_draft');
     const total = draft.payload.added.reduce((sum, item) => sum + item.amount, 0);
-    const finalReply = `Front Claw：已入账 ${draft.payload.added.length} 笔，共 ${formatYuan(total)}元。操作号 ${draft.draftId}。`;
+    const finalReply = `已入账 ${draft.payload.added.length} 笔，共 ${formatYuan(total)}元。`;
     const next: Draft = { ...draft, status: 'confirmed', closedAt: now().toISOString(), payload: {
       ...draft.payload, employeeContext: { ...draft.payload.employeeContext!, finalReply },
     } };
@@ -479,7 +484,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
     if (payload.type === 'target') {
       const t = payload.target;
       const label = t.kind === 'store' ? `${t.storeName} ${t.periodMonth} 门店月目标` : `${t.storeName} ${t.personName} ${t.periodMonth} 月目标`;
-      const finalReply = `Front Claw：已设目标：${label} ${formatYuan(t.amount)}元。操作号 ${draft.draftId}。`;
+      const finalReply = `已设目标：${label} ${formatYuan(t.amount)}元。`;
       const next: Draft = { ...draft, status: 'confirmed', closedAt, payload: { ...payload, employeeContext: { ...payload.employeeContext, finalReply } } };
       await beforeCommit(draft);
       if (t.kind === 'store') {
@@ -491,14 +496,14 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
     } else if (payload.type === 'correction') {
       const total = payload.changes.length;
       const finalReply = payload.action === 'withdraw'
-        ? `Front Claw：已撤回 ${total} 笔，不再计入业绩，修改记录已保存。操作号 ${draft.draftId}。`
-        : `Front Claw：已改账：${payload.changes.map(c => `${c.ownerName} ${formatYuan(c.before.amount)}元 → ${yuanAmt(c.patch.amount)}元`).join('；')}，修改记录已保存。操作号 ${draft.draftId}。`;
+        ? `已撤回 ${total} 笔，不再计入业绩，修改记录已保存。`
+        : `已改账：${payload.changes.map(c => `${c.ownerName} ${formatYuan(c.before.amount)}元 → ${yuanAmt(c.patch.amount)}元`).join('；')}，修改记录已保存。`;
       const next: Draft = { ...draft, status: 'confirmed', closedAt, payload: { ...payload, employeeContext: { ...payload.employeeContext, finalReply } } };
       const reason = payload.action === 'withdraw' ? `撤回（操作号 ${draft.draftId}）` : `更正金额（操作号 ${draft.draftId}）`;
       const recipients = [...new Set(payload.changes.flatMap(c => [c.ownerPersonId, c.reporterPersonId]))].filter(id => id !== actor.personId);
       const notices: Notification[] = recipients.map(recipientPersonId => ({
         notificationId: correctionNoticeId(draft.draftId, recipientPersonId), kind: 'correction', recipientPersonId, status: 'pending', relatedId: draft.draftId,
-        body: `Front Claw：${actor.displayName}${payload.action === 'withdraw' ? '撤回了' : '更正了'}业绩：${payload.changes.map(c => payload.action === 'withdraw' ? `${c.ownerName} ${formatYuan(c.before.amount)}元（${c.businessDay}）` : `${c.ownerName}（${c.businessDay}）${formatYuan(c.before.amount)}元 → ${yuanAmt(c.patch.amount)}元`).join('；')}。操作号 ${draft.draftId}。`,
+        body: `${actor.displayName}${payload.action === 'withdraw' ? '撤回了' : '更正了'}业绩：${payload.changes.map(c => payload.action === 'withdraw' ? `${c.ownerName} ${formatYuan(c.before.amount)}元（${c.businessDay}）` : `${c.ownerName}（${c.businessDay}）${formatYuan(c.before.amount)}元 → ${yuanAmt(c.patch.amount)}元`).join('；')}。`,
         createdAt: closedAt, sentAt: null,
       }));
       await beforeCommit(draft);
@@ -549,7 +554,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       status: 'pending', relatedId: row.appointmentId, createdAt: closedAt, sentAt: null,
     })) : [];
     const no = rows.map(row => shortAppointmentNo(row.appointmentId)).join('、');
-    const replyFor = (queued: boolean) => `Front Claw：预约已登记（登记即成立），预约号 ${no}。${queued && recipient
+    const replyFor = (queued: boolean) => `预约已登记（登记即成立），预约号 ${no}。${queued && recipient
       ? `已排队提醒指定店长 ${recipient.displayName}（仅提醒，无需回复；尚未发送，送达情况发「我的预约」查）。`
       : NO_RECIPIENT[found.reason === 'ok' ? 'ineligible' : found.reason]}`;
     const next: Draft = { ...draft, status: 'confirmed', closedAt, payload: { ...payload, recipient: recipient ? { personId: recipient.personId, name: recipient.displayName } : null,
@@ -619,7 +624,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
   ): Promise<string | undefined> {
     if (!specOverride) {
       const confirmCommand = /^确认预约(?:\s*\S+)?$/.test(text);
-      if (confirmCommand) return 'Front Claw：现在预约登记即成立，店长只收提醒，不需要确认或回复。这条没有写入。';
+      if (confirmCommand) return '现在预约登记即成立，店长只收提醒，不需要确认或回复。这条没有写入。';
     }
     const readSpec = specOverride ?? (() => {
       const parsed = parseAppointmentReadQuery(text);
@@ -640,7 +645,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       return NOT_FOUND_OR_DENIED;
     }
     const storeList = readSpec.scope === 'store' || readSpec.scope === 'other';
-    if (!policyMode) return 'Front Claw：预约登记当前未开放，没有读取或写入。';
+    if (!policyMode) return '预约登记当前未开放，没有读取或写入。';
     const today = businessDate(now(), cutoff, timeZone);
     const wantStore = storeList && await can(actor, 'appointment_receive', actor.storeId);
     if (readSpec.explicitStoreWide && !wantStore) {
@@ -667,7 +672,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           : '今天及以后';
     let reply: string;
     if (readSpec.detailMode === 'count') {
-      reply = `Front Claw：${wantStore ? actor.storeName : '你'}${dayLabel}共有 ${rows.length} 条已登记的预约。`;
+      reply = `${wantStore ? actor.storeName : '你'}${dayLabel}共有 ${rows.length} 条已登记的预约。`;
     } else {
       const notices = await store.listNotifications();
       const people = wantStore ? await store.listPeople() : [];
@@ -678,8 +683,8 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         return `${describeWhen({ date: date!, time: time! })} ${row.customerName}${row.note ? ` ${row.note}` : ''}（${who}预约号 ${shortAppointmentNo(row.appointmentId)}；提醒：${notice ? reminderState(notice) : '待配置/未排队'}）`;
       });
       reply = rows.length
-        ? `Front Claw ${wantStore ? `${actor.storeName}预约` : '你登记的预约'}（登记即成立，店长无需回复）：\n${lines.join('\n')}`
-        : `Front Claw：${wantStore ? '本店' : '你'}${day ? '这天' : '今天及以后'}没有登记的预约。`;
+        ? `${wantStore ? `${actor.storeName}预约` : '你登记的预约'}（登记即成立，店长无需回复）：\n${lines.join('\n')}`
+        : `${wantStore ? '本店' : '你'}${day ? '这天' : '今天及以后'}没有登记的预约。`;
     }
     // 发送前再验身份与授权。
     const current = await actorFor(memberId);
@@ -693,7 +698,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
   async function appointmentDraft(actor: Person, text: string, input: EmployeeMessage, fingerprint: string, today: string,
     parsed = parseAppointmentRequest(text, now(), timeZone)): Promise<Draft | string | undefined> {
     if (!parsed) return undefined;
-    if (!policyMode) return 'Front Claw：预约登记当前未开放，没有写入。';
+    if (!policyMode) return '预约登记当前未开放，没有写入。';
     // 先鉴权：无登记能力者不读预约表、不读指定店长配置。
     if (!await can(actor, 'appointment_submit', actor.storeId)) return ACCESS_DENIED;
     if (parsed.kind === 'ask_confirm_today') return askConfirmTodayReply(parsed.customer);
@@ -717,19 +722,19 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       appointmentTimeWrites.set(key, write);
       try {
         const result = await write;
-        if (result === 'cancelled') return 'Front Claw：请求已取消或超时，未开始新写入。';
-        if (result === 'superseded') return 'Front Claw：已有更新的预约追问，请按最新提示回复时间。没有登记。';
+        if (result === 'cancelled') return '请求已取消或超时，未开始新写入。';
+        if (result === 'superseded') return '已有更新的预约追问，请按最新提示回复时间。没有登记。';
       } finally {
         if (appointmentTimeWrites.get(key) === write) appointmentTimeWrites.delete(key);
       }
-      return 'Front Claw：预约要说清几点，例如「明天下午3点王姐来做护理」。没有登记。';
+      return '预约要说清几点，例如「明天下午3点王姐来做护理」。没有登记。';
     }
-    if (parsed.kind === 'invalid') return 'Front Claw：预约的日期或时间写法不对，例如「11月20号下午3点」。没有登记。';
-    if (parsed.kind === 'past') return `Front Claw：${describeWhen(parsed)} 已经过了，没有登记。请说清日期，例如「明天下午3点」。`;
+    if (parsed.kind === 'invalid') return '预约的日期或时间写法不对，例如「11月20号下午3点」。没有登记。';
+    if (parsed.kind === 'past') return `${describeWhen(parsed)} 已经过了，没有登记。请说清日期，例如「明天下午3点」。`;
     const item = parsed.item;
     const id = appointmentContentId({ storeId: actor.storeId, employeePersonId: actor.personId, whenText: item.whenText, customer: item.customer, note: item.note });
     if ((await store.listAppointments({ storeId: actor.storeId, employeePersonId: actor.personId })).some(row => row.appointmentId === id)) {
-      return `Front Claw：这条预约已经登记过（${describeWhen(item)} ${item.customer}，预约号 ${shortAppointmentNo(id)}），没有重复登记。如是另一位顾客，请写上称呼或项目后重发。`;
+      return `这条预约已经登记过（${describeWhen(item)} ${item.customer}，预约号 ${shortAppointmentNo(id)}），没有重复登记。如是另一位顾客，请写上称呼或项目后重发。`;
     }
     const recipient = (await recipientFor(actor.storeId, actor)).person;
     const draft: Draft = {
@@ -766,9 +771,9 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         const found = matchPerson(people, await store.listAliases(storeId), storeId, other[1]!);
         if (found && found.personId !== actor.personId && await can(actor, 'progress_other', storeId)) allowed.push(found);
       }
-      if (allowed.length !== 1) return allowed.length ? 'Front Claw：这个名字对上不止一位，请说全名。' : NOT_FOUND_OR_DENIED;
+      if (allowed.length !== 1) return allowed.length ? '这个名字对上不止一位，请说全名。' : NOT_FOUND_OR_DENIED;
       const target = allowed[0]!;
-      const reply = (await tools.myProgress(target.accountId)).reply.replace(/^Front Claw/, `Front Claw ${target.displayName}`);
+      const reply = `${target.displayName} 业绩进度：\n${(await tools.myProgress(target.accountId)).reply}`;
       return finalCheck('progress_other', [target.storeId], reply);
     }
     const wantsTarget = opts?.withTarget === true || /目标|完成率|差额|还差/.test(text);
@@ -776,7 +781,11 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       const capability: Capability = 'store_summary';
       const people = await store.listPeople();
       const scope = storeById(people, actor.storeId);
-      if (!scope || !await can(actor, capability, scope.storeId)) return ACCESS_DENIED;
+      if (!scope || !await can(actor, capability, scope.storeId)) {
+        return actor.tier === 'employee'
+          ? cannot('你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」')
+          : ACCESS_DENIED;
+      }
       const reply = wantsTarget ? await storeTargetSummary(store, scope, day) : await storeSummary(store, scope, day);
       return finalCheck(capability, [scope.storeId], reply);
     }
@@ -793,7 +802,13 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         if (!scope && named && otherStoreShortNames(named, actor.storeName).length) {
           return cannot(`只能办本店（${actor.storeName}）的事，${otherStoresNamed(named, people, actor).join('、')}的报数和查询都不行（跨店不能代报，也不能查）`);
         }
-        return !scope || (named && scope.storeId !== actor.storeId) ? NOT_FOUND_OR_DENIED : ACCESS_DENIED;
+        if (!scope || (named && scope.storeId !== actor.storeId)) return NOT_FOUND_OR_DENIED;
+        if (actor.tier === 'employee') {
+          return summary
+            ? cannot('你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」')
+            : cannot('你没有权限查看今天未报数名单，这个需要店长来查；查自己的请发「我的进度」');
+        }
+        return ACCESS_DENIED;
       }
       const reply = summary
         ? (wantsTarget ? await storeTargetSummary(store, scope, day) : await storeSummary(store, scope, day))
@@ -802,7 +817,11 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
     }
     if (storeRankingCommand.test(text)) {
       const storeIds = await authorizedStores(store, actor, 'stores_ranking', platform);
-      if (!storeIds.length) return ACCESS_DENIED;
+      if (!storeIds.length) {
+        return actor.tier === 'employee'
+          ? cannot('你没有权限查看门店排名，这个需要店长或老板来查；查自己的请发「我的进度」')
+          : ACCESS_DENIED;
+      }
       const people = await store.listPeople();
       const scopes = storeIds.map(storeId => storeById(people, storeId) ?? { storeId, storeName: storeId });
       return finalCheck('stores_ranking', storeIds, await ranking(store, scopes, day));
@@ -830,7 +849,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       const person = matchPerson(people, await store.listAliases(storeId), storeId, name);
       if (person && complete(person) && person.storeId === storeId && !found.some(p => p.personId === person.personId)) found.push(person);
     }
-    if (found.length !== 1) return found.length ? 'Front Claw：这个名字对上不止一位，请说全名。没有写入。' : NOT_FOUND_OR_DENIED;
+    if (found.length !== 1) return found.length ? '这个名字对上不止一位，请说全名。没有写入。' : NOT_FOUND_OR_DENIED;
     return found[0]!;
   }
   function contextFor(actor: Person, input: EmployeeMessage, fingerprint: string): EmployeeDraftContext {
@@ -848,7 +867,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
   }
   /** M04 目标：只生成草稿（回显姓名/门店/周期/金额/原值），「对」后才写。 */
   async function targetDraft(actor: Person, command: Exclude<ReturnType<typeof parseTargetCommand>, null>, input: EmployeeMessage, fingerprint: string, today: string, tag: Tag): Promise<Draft | string> {
-    if (command === 'invalid') return 'Front Claw：目标没说清。请按「给小赵定本月目标3万」或「本月目标 5w」发，金额支持 30000 / 3万 / 5w。没有写入。';
+    if (command === 'invalid') return '目标没说清。请按「给小赵定本月目标3万」或「本月目标 5w」发，金额支持 30000 / 3万 / 5w。没有写入。';
     const peopleNow = await store.listPeople();
     const namedStore = command.personName === null ? null
       : (command.personName === '本店' || command.personName === actor.storeName)
@@ -856,10 +875,10 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         : storeByName(peopleNow, command.personName);
     if (namedStore) {
       if (!await can(actor, 'target_set', namedStore.storeId)) return ACCESS_DENIED;
-      if (command.periodMonth < monthKey(today)) return 'Front Claw：只能设本月或以后的目标，没有写入。';
+      if (command.periodMonth < monthKey(today)) return '只能设本月或以后的目标，没有写入。';
       tag.access = { capability: 'target_set', storeIds: [namedStore.storeId] };
       const current = await store.getStoreTarget(namedStore.storeId, command.periodMonth);
-      if (current?.amount === command.amount) return `Front Claw：${namedStore.storeName} ${command.periodMonth} 门店月目标已经是 ${formatYuan(command.amount)}元，没有变化，没有写入。`;
+      if (current?.amount === command.amount) return `${namedStore.storeName} ${command.periodMonth} 门店月目标已经是 ${formatYuan(command.amount)}元，没有变化，没有写入。`;
       return ledgerDraft('target', actor, input, today, {
         type: 'target', employeeContext: contextFor(actor, input, fingerprint),
         target: { storeId: namedStore.storeId, storeName: namedStore.storeName, personId: '', personName: namedStore.storeName, periodMonth: command.periodMonth, amount: command.amount, kind: 'store' },
@@ -875,10 +894,10 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       if (typeof found === 'string') return found;
       person = found;
     }
-    if (command.periodMonth < monthKey(today)) return 'Front Claw：只能设本月或以后的目标，没有写入。';
+    if (command.periodMonth < monthKey(today)) return '只能设本月或以后的目标，没有写入。';
     tag.access = { capability: 'target_set', storeIds: [person.storeId] };
     const current = await store.getTarget(person.storeId, person.personId, command.periodMonth);
-    if (current?.amount === command.amount) return `Front Claw：${person.displayName} ${command.periodMonth} 月目标已经是 ${formatYuan(command.amount)}元，没有变化，没有写入。`;
+    if (current?.amount === command.amount) return `${person.displayName} ${command.periodMonth} 月目标已经是 ${formatYuan(command.amount)}元，没有变化，没有写入。`;
     return ledgerDraft('target', actor, input, today, {
       type: 'target', employeeContext: contextFor(actor, input, fingerprint),
       target: { storeId: person.storeId, storeName: person.storeName, personId: person.personId, personName: person.displayName, periodMonth: command.periodMonth, amount: command.amount },
@@ -926,7 +945,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
    * 无人名「刚才那笔」仍按本人最近批次（既有口径）。
    */
   async function correctionDraft(actor: Person, command: Exclude<ReturnType<typeof parseCorrectionCommand>, null>, input: EmployeeMessage, fingerprint: string, today: string, tag: Tag): Promise<Draft | string> {
-    if (command === 'invalid') return 'Front Claw：改账没说清。请说「把刚才那笔改成600」「把刚才第2笔改成600」或「把许姐那笔改成860」。没有写入。';
+    if (command === 'invalid') return '改账没说清。请说「把刚才那笔改成600」「把刚才第2笔改成600」或「把许姐那笔改成860」。没有写入。';
     const pickDraft = (listed: LedgerEntry[], reason: string, amount: number, scope: CorrectionPayload['scope']): Draft => {
       const awaitingPick = { sourceScope: scope, newAmount: amount, listed: listed.map((row, i) => toPickItem(row, i + 1, actor)), reason };
       return ledgerDraft('correction', actor, input, today, {
@@ -946,20 +965,20 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         const amt = named.filter(row => row.amount === command.originalAmount);
         if (named.length > 0 && amt.length === 0) {
           const actual = named.length === 1 ? `账上是 ${formatYuan(named[0]!.amount)}元` : `账上有 ${named.map(r => `${formatYuan(r.amount)}元`).join('、')}`;
-          return `Front Claw：不能改——你说「${command.customerName}」原金额是 ${formatYuan(command.originalAmount)}元，但${actual}，对不上。没有写入。`;
+          return `不能改——你说「${command.customerName}」原金额是 ${formatYuan(command.originalAmount)}元，但${actual}，对不上。没有写入。`;
         }
         if (amt.length === 1) rows = amt;
         else if (amt.length > 1) {
-          if (command.action !== 'amend') return 'Front Claw：对上多笔，撤回请指定「改 N」或写清哪一笔。没有写入。';
+          if (command.action !== 'amend') return '对上多笔，撤回请指定「改 N」或写清哪一笔。没有写入。';
           return pickDraft(amt, `「${command.customerName}」${canStore ? '今天本店' : '今天由你报的'}有 ${amt.length} 笔，金额都是 ${formatYuan(command.originalAmount)}元，不能确定是哪一笔。`, command.amount, scope);
         } else {
-          if (command.action !== 'amend') return `Front Claw：没有找到客户「${command.customerName}」今天由你报的记录，没有写入。`;
+          if (command.action !== 'amend') return `没有找到客户「${command.customerName}」今天由你报的记录，没有写入。`;
           return pickDraft(todayRows, `没有找到客户「${command.customerName}」${canStore ? '今天本店' : '今天由你报'}的记录。`, command.amount, scope);
         }
       } else if (named.length === 1) {
         rows = named;
       } else {
-        if (command.action !== 'amend') return `Front Claw：${named.length ? '对上多笔' : `没有找到该客户${canStore ? '今天本店' : '今天由你报'}的记录`}，没有写入。`;
+        if (command.action !== 'amend') return `${named.length ? '对上多笔' : `没有找到该客户${canStore ? '今天本店' : '今天由你报'}的记录`}，没有写入。`;
         const listed = named.length ? named : todayRows;
         const reason = named.length
           ? `「${command.customerName}」${canStore ? '今天本店' : '今天由你报的'}有 ${named.length} 笔，不能确定是哪一笔。`
@@ -967,13 +986,13 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         return pickDraft(listed, reason, command.amount, scope);
       }
     } else if (command.personName !== null) {
-      if (command.index !== null) return 'Front Claw：指名更正只改该员工最近一笔，请不要同时写第几笔。没有写入。';
+      if (command.index !== null) return '指名更正只改该员工最近一笔，请不要同时写第几笔。没有写入。';
       const found = await findInStores(actor, 'correct_store', command.personName, tag);
       if (typeof found === 'string') return found;
       tag.access = { capability: 'correct_store', storeIds: [found.storeId] };
       const recent = await store.listEntries({ storeId: found.storeId, ownerPersonId: found.personId, status: 'confirmed' });
       const last = recent.at(-1);
-      if (!last) return `Front Claw：${found.displayName} 没有可更正的账目，没有写入。`;
+      if (!last) return `${found.displayName} 没有可更正的账目，没有写入。`;
       // 入账时刻相同则“最近一笔”不唯一，不猜。
       if (recent.filter(row => row.createdAt === last.createdAt).length > 1) return AMBIGUOUS_RECENT;
       rows = [last];
@@ -987,16 +1006,16 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         .sort((a, b) => (a.closedAt ?? a.createdAt).localeCompare(b.closedAt ?? b.createdAt));
       const batch = batches.at(-1);
       if (batch && batches.filter(d => (d.closedAt ?? d.createdAt) === (batch.closedAt ?? batch.createdAt)).length > 1) return AMBIGUOUS_RECENT;
-      if (!batch || batch.payload.type !== 'report') return 'Front Claw：没有找到你最近入账的报数，没有写入。';
+      if (!batch || batch.payload.type !== 'report') return '没有找到你最近入账的报数，没有写入。';
       const all: (LedgerEntry | null)[] = [];
       for (let i = 0; i < batch.payload.added.length; i++) all.push(await store.getEntry(confirmEntryId(batch.draftId, i)));
-      if (command.index !== null && !all[command.index - 1]) return `Front Claw：刚才那批没有第${command.index}笔，没有写入。`;
+      if (command.index !== null && !all[command.index - 1]) return `刚才那批没有第${command.index}笔，没有写入。`;
       rows = (command.index !== null ? [all[command.index - 1]!] : all.filter((row): row is LedgerEntry => !!row)).filter(row => row.status === 'confirmed');
-      if (!rows.length) return 'Front Claw：刚才那批已经没有可更正的账目（可能已撤回），没有写入。';
-      if (command.action === 'amend' && rows.length !== 1) return `Front Claw：刚才那批有 ${rows.length} 笔，请说「把刚才第2笔改成600」指明哪一笔。没有写入。`;
+      if (!rows.length) return '刚才那批已经没有可更正的账目（可能已撤回），没有写入。';
+      if (command.action === 'amend' && rows.length !== 1) return `刚才那批有 ${rows.length} 笔，请说「把刚才第2笔改成600」指明哪一笔。没有写入。`;
     }
-    if (rows.some(row => row.status !== 'confirmed')) return 'Front Claw：这笔已经撤回，没有写入。';
-    if (command.action === 'amend' && rows[0]!.amount === command.amount) return `Front Claw：金额已经是 ${formatYuan(command.amount)}元，没有变化，没有写入。`;
+    if (rows.some(row => row.status !== 'confirmed')) return '这笔已经撤回，没有写入。';
+    if (command.action === 'amend' && rows[0]!.amount === command.amount) return `金额已经是 ${formatYuan(command.amount)}元，没有变化，没有写入。`;
     const own = command.personName === null && rows.every(row => row.reporterPersonId === actor.personId && row.businessDay === today && row.storeId === actor.storeId);
     const changes: CorrectionChange[] = changesFrom(rows, command);
     const draft = ledgerDraft('correction', actor, input, today, { type: 'correction', employeeContext: contextFor(actor, input, fingerprint), action: command.action, scope: own ? 'own' : 'store', changes });
@@ -1053,7 +1072,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       case 'historical_unsupported':
         return HISTORICAL_PERIOD_UNSUPPORTED;
       case 'unsupported':
-        return 'Front Claw：暂不支持这项只读查询。';
+        return '暂不支持这项只读查询。';
       case 'denied_scope':
         auditDecision('denied');
         return NOT_FOUND_OR_DENIED;
@@ -1072,11 +1091,15 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         const gate = standing(raw, current);
         auditAuthorization(current ?? actor, gate);
         const policy = parseAccessPolicy(raw.policy);
-        if (!policyMode || !current || current.personId !== actor.personId || !gate.allowed || !policy || policy === 'missing') return ACCESS_DENIED;
+        if (!policyMode || !current || current.personId !== actor.personId) return ACCESS_DENIED;
+        if (!gate.allowed) return isPolicyConfigFailure(gate.reason) ? ACCESS_CONFIG_ERROR : ACCESS_DENIED;
+        if (!policy || policy === 'missing') return ACCESS_CONFIG_ERROR;
         const grant = policy.members[current.personId]!;
         const scopes = grant.storeIds.filter(id => !!policy.stores[id] && (current.tier === 'owner' || id === current.storeId));
+        const people = await store.listPeople();
+        const storeLabels = scopes.map(id => storeById(people, id)?.storeName ?? (id === current.storeId ? current.storeName : '已授权门店'));
         tag.access = { capability: null, storeIds: scopes, identity: { personId: current.personId, policyVersion: gate.version } };
-        return `Front Claw：当前业务身份为${{ employee: '员工', manager: '店长', owner: '老板' }[gate.role]}，获授权门店：${scopes.join('、') || '无'}。`;
+        return `当前业务身份为${{ employee: '员工', manager: '店长', owner: '老板' }[gate.role]}，获授权门店：${storeLabels.join('、') || '无'}。`;
       }
       case 'self_progress': {
         auditTarget(actor.storeId, actor.storeId);
@@ -1105,7 +1128,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
             }
           }
         }
-        if (matched.size > 1) return 'Front Claw：这个名字对上不止一位，请说全名。';
+        if (matched.size > 1) return '这个名字对上不止一位，请说全名。';
         const target = [...matched.values()][0];
         if (!target) {
           if (spec.employee === actor.displayName) {
@@ -1118,7 +1141,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           return selfProgress(actor, memberId, tag, spec.wantsTarget ? { wantsTarget: true } : undefined);
         }
         const result = await tools.myProgress(target.accountId);
-        let reply = result.reply.replace(/^Front Claw/, `Front Claw ${target.displayName}`);
+        let reply = `${target.displayName} 业绩进度：\n${result.reply}`;
         if (spec.wantsTarget && result.ok) {
           const targetRec = await store.getTarget(target.storeId, target.personId, monthKey(day));
           reply = `${reply}\n${formatTargetBreakdown('个人', targetRec ? targetRec.amount : null, result.data.month)}`;
@@ -1135,10 +1158,11 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           if (!scope && spec.store && otherStoreShortNames(spec.store, actor.storeName).length) {
             return cannot(`只能办本店（${actor.storeName}）的事，${otherStoresNamed(spec.store, people, actor).join('、')}的报数和查询都不行（跨店不能代报，也不能查）`);
           }
-          if (spec.mentionsReturningCustomer && scope && scope.storeId === actor.storeId) {
-            return cannot('你没有权限看全店的排名和汇总，这个需要店长来；查自己的请发「我的进度」');
+          if (!scope || (spec.store && scope.storeId !== actor.storeId)) return NOT_FOUND_OR_DENIED;
+          if (actor.tier === 'employee') {
+            return cannot('你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」');
           }
-          return !scope || (spec.store && scope.storeId !== actor.storeId) ? NOT_FOUND_OR_DENIED : ACCESS_DENIED;
+          return ACCESS_DENIED;
         }
         let reply = spec.wantsTarget
           ? await storeTargetSummary(store, scope, day)
@@ -1166,11 +1190,14 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         }
         if (!await can(actor, 'progress_self', actor.storeId) || !await can(actor, 'store_summary', scope.storeId)) {
           auditDecision('denied');
+          if (actor.tier === 'employee' && await can(actor, 'progress_self', actor.storeId)) {
+            return cannot('你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」');
+          }
           return ACCESS_DENIED;
         }
         const own = await tools.myProgress(actor.accountId);
         if (!own.ok) return own.reply;
-        let ownBody = own.reply.replace(/^Front Claw\n?/, '');
+        let ownBody = own.reply;
         if (spec.wantsTarget) {
           const targetRec = await store.getTarget(actor.storeId, actor.personId, monthKey(day));
           ownBody = `${ownBody}\n${formatTargetBreakdown('个人', targetRec ? targetRec.amount : null, own.data.month)}`;
@@ -1185,8 +1212,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           return ACCESS_DENIED;
         }
         tag.access = { capability: 'progress_self', additionalCapability: 'store_summary', storeIds: [actor.storeId] };
-        const summaryBody = summaryReply.replace(/^Front Claw\s*/, '');
-        return `Front Claw 本人业绩（${actor.displayName}）：\n${ownBody}\n\n本店汇总（${scope.storeName}）：\n${summaryBody}`;
+        return `本人业绩（${actor.displayName}）：\n${ownBody}\n\n本店汇总（${scope.storeName}）：\n${summaryReply}`;
       }
       case 'unreported': {
         if (!policyMode) return ACCESS_DENIED;
@@ -1198,10 +1224,11 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           if (!scope && spec.store && otherStoreShortNames(spec.store, actor.storeName).length) {
             return cannot(`只能办本店（${actor.storeName}）的事，${otherStoresNamed(spec.store, people, actor).join('、')}的报数和查询都不行（跨店不能代报，也不能查）`);
           }
-          if (scope && scope.storeId === actor.storeId && !spec.strictCommand && !await can(actor, 'store_summary', actor.storeId)) {
-            return cannot('你没有权限看全店的排名和汇总，这个需要店长来；查自己的请发「我的进度」');
+          if (!scope || (spec.store && scope.storeId !== actor.storeId)) return NOT_FOUND_OR_DENIED;
+          if (actor.tier === 'employee') {
+            return cannot('你没有权限查看今天未报数名单，这个需要店长来查；查自己的请发「我的进度」');
           }
-          return !scope || (spec.store && scope.storeId !== actor.storeId) ? NOT_FOUND_OR_DENIED : ACCESS_DENIED;
+          return ACCESS_DENIED;
         }
         return finalCheck('unreported', [scope.storeId], await unreported(store, scope, day));
       }
@@ -1210,8 +1237,8 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         const storeIds = await authorizedStores(store, actor, 'stores_ranking', platform);
         if (!storeIds.length) {
           auditDecision('denied');
-          if (!spec.strictCommand && !await can(actor, 'store_summary', actor.storeId)) {
-            return cannot('你没有权限看全店的排名和汇总，这个需要店长来；查自己的请发「我的进度」');
+          if (actor.tier === 'employee') {
+            return cannot('你没有权限查看门店排名，这个需要店长或老板来查；查自己的请发「我的进度」');
           }
           return ACCESS_DENIED;
         }
@@ -1225,7 +1252,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
               return NOT_FOUND_OR_DENIED;
             }
           }
-          return 'Front Claw：当前暂不支持门店内的员工排名，仅支持已授权门店之间的月业绩排名。没有读取或写入任何账目。';
+          return '当前暂不支持门店内的员工排名，仅支持已授权门店之间的月业绩排名。没有读取或写入任何账目。';
         }
         if (spec.store || spec.ownStoreOnly) {
           const scope = spec.store ? resolveStoreTarget(people, actor, spec.store) : storeById(people, actor.storeId);
@@ -1239,11 +1266,11 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
             return finalCheck(
               'stores_ranking',
               [scope.storeId],
-              `Front Claw ${scope.storeName} 门店排名说明（${day}）：当前你仅获授权 1 家门店（${scope.storeName}，本月已确认业绩 ${formatAmount(total)}），没有其他已授权门店可做跨店排名；如需查看本店汇总可发「经营汇总 ${scope.storeName}」（店内员工排名暂不支持）。`,
+              `${scope.storeName} 门店排名说明（${day}）：当前你仅获授权 1 家门店（${scope.storeName}，本月已确认业绩 ${formatAmount(total)}），没有其他已授权门店可做跨店排名；如需查看本店汇总可发「经营汇总 ${scope.storeName}」（店内员工排名暂不支持）。`,
             );
           }
           if (spec.excludedOtherStores?.length || spec.ownStoreOnly) {
-            return `Front Claw：门店排名需要跨门店对比，但你限定了只看${scope.storeName}（不含其他门店）。请问你是想看「${scope.storeName}本月业绩汇总」，还是想看「${scope.storeName}在你全部已授权门店中的名次」？（店内员工排名暂不支持）`;
+            return `门店排名需要跨门店对比，但你限定了只看${scope.storeName}（不含其他门店）。请问你是想看「${scope.storeName}本月业绩汇总」，还是想看「${scope.storeName}在你全部已授权门店中的名次」？（店内员工排名暂不支持）`;
           }
           const scopes = storeIds.map(id => storeById(people, id) ?? { storeId: id, storeName: id });
           const totals = await Promise.all(scopes.map(async s => ({ ...s, total: await storeMonthTotal(store, s.storeId, day) })));
@@ -1253,7 +1280,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           return finalCheck(
             'stores_ranking',
             storeIds,
-            `Front Claw 门店排名（${day}）：${scope.storeName} 在你已授权的 ${storeIds.length} 家门店中排第 ${idx + 1} 名（本月已确认业绩 ${formatAmount(item.total)}）。`,
+            `门店排名（${day}）：${scope.storeName} 在你已授权的 ${storeIds.length} 家门店中排第 ${idx + 1} 名（本月已确认业绩 ${formatAmount(item.total)}）。`,
           );
         }
         const scopes = storeIds.map(id => storeById(people, id) ?? { storeId: id, storeName: id });
@@ -1301,9 +1328,9 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           tag.access = { capability: 'progress_self', storeIds: [actor.storeId] };
           if (foundEntry) {
             hooks?.setOperation?.(foundEntry.entryId, foundEntry.status === 'confirmed');
-            return `Front Claw：已查到本人入账记录（${foundEntry.businessDay} ${foundEntry.customerName ?? '未留名'} ${formatAmount(foundEntry.amount)}元，状态：${foundEntry.status === 'confirmed' ? '已入账' : '已作废'}，操作号 ${foundEntry.entryId}）。`;
+            return `已查到本人入账记录（${foundEntry.businessDay} ${foundEntry.customerName ?? '未留名'} ${formatAmount(foundEntry.amount)}元，状态：${foundEntry.status === 'confirmed' ? '已入账' : '已作废'}）。`;
           }
-          return `Front Claw：没有查到操作号「${ref}」对应的本人入账结果。`;
+          return '没有查到对应的本人入账结果。';
         }
         if (spec.mode === 'latest_confirmed') {
           const confirmed = (await store.listEntries({ storeId: actor.storeId, status: 'confirmed' }))
@@ -1314,15 +1341,15 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           if (!current || current.personId !== actor.personId || current.storeId !== actor.storeId) return DENIED;
           if (!await can(current, 'progress_self', actor.storeId)) return ACCESS_DENIED;
           tag.access = { capability: 'progress_self', storeIds: [actor.storeId] };
-          if (!latest) return 'Front Claw：目前没有本人已入账的业绩记录。';
+          if (!latest) return '目前没有本人已入账的业绩记录。';
           hooks?.setOperation?.(latest.entryId, true);
-          return `Front Claw：你最近一笔已入账记录为 ${latest.businessDay} ${latest.customerName ?? '未留名'} ${formatAmount(latest.amount)}元（归属 ${latest.ownerName}）。`;
+          return `你最近一笔已入账记录为 ${latest.businessDay} ${latest.customerName ?? '未留名'} ${formatAmount(latest.amount)}元（归属 ${latest.ownerName}）。`;
         }
         // latest_operation（保持「入账结果」既有语义，可展示 pending/void/confirmed 草稿）
         const found = drafts.at(-1);
         if (!found) {
           hooks?.setExpiredReminder?.(expiredSlot.expiredReminder);
-          return 'Front Claw：没有可查的本人操作结果。';
+          return '没有可查的本人操作结果。';
         }
         const current = await actorFor(memberId);
         if (!current || !owned(found, current, input)) return DENIED;
@@ -1375,9 +1402,9 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
     const amend = c.intent === 'amend' || c.action === 'amend';
     const withdraw = c.intent === 'withdraw' || c.action === 'cancel' || c.action === 'delete';
     if (!amend && !withdraw) return undefined;
-    if (!policyMode) return { reply: 'Front Claw：目标设置和改账当前未开放，没有写入。' };
+    if (!policyMode) return { reply: '目标设置和改账当前未开放，没有写入。' };
     if (pending.length || drafts.some(d => d.status === 'confirming')) {
-      return { reply: 'Front Claw：请先确认或取消当前草稿，结果未知时查原操作号。' };
+      return { reply: '请先确认或取消当前草稿，结果未知时请发「入账结果」查询。' };
     }
     if (withdraw) {
       const command = { action: 'withdraw' as const, index: c.slots.index ?? null, personName: null, customerName: c.slots.customer ?? null };
@@ -1399,7 +1426,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
     await writesFor(input).createDraft(built);
     const saved = await store.getDraft(built.draftId);
     if (!saved || !owned(saved, latest, input) || meta(saved)?.fingerprint !== fingerprint) {
-      return { reply: 'Front Claw：同一消息内容冲突，未写入。' };
+      return { reply: '同一消息内容冲突，未写入。' };
     }
     const interleavedKey = d175InterleavedKey(latest.personId, input.sessionId ?? '');
     if ((await store.getConfig(interleavedKey))?.trim()) {
@@ -1475,7 +1502,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       if (policyMode) {
         const gate = standing(await readPolicy(store), actor);
         auditAuthorization(actor, gate);
-        if (!gate.allowed) return ACCESS_DENIED;
+        if (!gate.allowed) return isPolicyConfigFailure(gate.reason) ? ACCESS_CONFIG_ERROR : ACCESS_DENIED;
       }
       const businessDayNow = businessDate(now(), cutoff, timeZone);
       let readExpiredHandled = false;
@@ -1494,21 +1521,29 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         ) {
           return reply;
         }
-        // 严格权限拒绝（ACCESS_DENIED / DENIED / NOT_FOUND_OR_DENIED）绝不触碰任何业务草稿/账本读取，保持 readStoreIds = []。
-        if (reply === ACCESS_DENIED || reply === DENIED || reply === NOT_FOUND_OR_DENIED) {
+        // 严格权限拒绝（ACCESS_DENIED / ACCESS_CONFIG_ERROR / DENIED / NOT_FOUND_OR_DENIED）绝不触碰任何业务草稿/账本读取，保持 readStoreIds = []。
+        if (
+          reply === ACCESS_DENIED
+          || reply === ACCESS_CONFIG_ERROR
+          || reply === DENIED
+          || reply === NOT_FOUND_OR_DENIED
+        ) {
           return reply;
         }
         // 跨店授权查询（例如老板只查 s-b 汇总）不额外读取本人档案店（如 s-a）的草稿表，保证 readStoreIds 严格等于目标店。
         if (tag.access && tag.access.storeIds.length > 0 && !tag.access.storeIds.includes(actor.storeId)) {
           return reply;
         }
-        const draftsNow = structuredClone(await store.listDrafts({ reporterPersonId: actor.personId, storeId: actor.storeId }))
-          .filter(d => owned(d, actor, input));
         const strictReadonly = isManagedQueryPhrase(text) || existingReadCommand(text)
           || /^(?:[A-Za-z]+-[A-Za-z]*\d+[：:]\s*)?只读(?:查询|核对)/.test(text);
-        if (reply.startsWith('Front Claw：不能做——') && !strictReadonly) {
+        if (reply.startsWith('不能做——') && strictReadonly) {
+          return reply;
+        }
+        const draftsNow = structuredClone(await store.listDrafts({ reporterPersonId: actor.personId, storeId: actor.storeId }))
+          .filter(d => owned(d, actor, input));
+        if (reply.startsWith('不能做——') && !strictReadonly) {
           const expiredSlot = await advance(actor, draftsNow, undefined, true);
-          if (expiredSlot.blocked) return 'Front Claw：请求已取消或草稿版本已变化，请查原操作结果。';
+          if (expiredSlot.blocked) return '请求已取消或草稿版本已变化，请发「入账结果」查询。';
           if (expiredSlot.expired.length > 0 && active()) await clearInterleaved(actor);
           return reply;
         }
@@ -1535,7 +1570,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         let draftsNow = structuredClone(await store.listDrafts({ reporterPersonId: actor.personId, storeId: actor.storeId }))
           .filter(d => owned(d, actor, input));
         const expiredSlot = await advance(actor, draftsNow, undefined, true);
-        if (expiredSlot.blocked) return 'Front Claw：请求已取消或草稿版本已变化，请查原操作结果。';
+        if (expiredSlot.blocked) return '请求已取消或草稿版本已变化，请查原操作结果。';
         draftsNow = expiredSlot.drafts;
         if (expiredSlot.expired.length > 0 && active()) await clearInterleaved(actor);
         const activePending = draftsNow.filter(d => d.status === 'pending' && !pendingExpired(d.expiresAt, now()));
@@ -1573,7 +1608,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
             return handleStandaloneHoldPending();
           }
           const ruleReadSpec = parseRuleReadQuery(text, businessDayNow);
-          if (onlyNegatedAppointment(text) && !ruleReadSpec) return 'Front Claw：没有登记预约。';
+          if (onlyNegatedAppointment(text) && !ruleReadSpec) return '没有登记预约。';
           if (ruleReadSpec) {
             const reply = await executeReadQuery(ruleReadSpec, actor, input, tag, businessDayNow, readHooks);
             if (hasPendingDeferralClause(text)) {
@@ -1582,7 +1617,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
             return finalizeReadQuery(ruleReadSpec, reply);
           }
           if (input.modelClassification?.intent === 'query') {
-            if (!isReadOnlyQuery(input.modelClassification)) return 'Front Claw：暂不支持这项只读查询。';
+            if (!isReadOnlyQuery(input.modelClassification)) return '暂不支持这项只读查询。';
             const chain = validateModelChain({ text, output: input.modelClassification });
             if (!chain.ok) return askReply(chain.ask);
             const modelSpec = fromModelReadQuery(chain.classification, text, businessDayNow);
@@ -1605,7 +1640,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         ? expiredPendingView(drafts, await readAsk(newCustomerAskKey(actor.personId, input.sessionId ?? '')), now())
         : await advance(actor, drafts, undefined, true);
       if (readonly) expiredPendingReminder = expiredSlot.expiredReminder;
-      if (expiredSlot.blocked) return 'Front Claw：请求已取消或草稿版本已变化，请查原操作结果。';
+      if (expiredSlot.blocked) return '请求已取消或草稿版本已变化，请发「入账结果」查询。';
       drafts = expiredSlot.drafts;
       if (!readonly && expiredSlot.expired.length > 0 && active()) await clearInterleaved(actor);
       pendingSnapshot = structuredClone({ actorId: actor.personId, drafts, ask: expiredSlot.pendingAsk });
@@ -1616,7 +1651,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       let clockReply: string | null = null;
       const arrivedSequence = (await input.pendingArrival!).sequence;
       if (!readonly && timeAsk && sequenceBefore(timeAsk.issuedSequence, arrivedSequence)) {
-        if (!active()) return 'Front Claw：请求已取消或超时，未开始新写入。';
+        if (!active()) return '请求已取消或超时，未开始新写入。';
         const { compareAndSetPendingAsk } = writesFor(input);
         const consumed = await compareAndSetPendingAsk(timeAskKey, askedTimeRaw!, '', { arrivedSequence });
         if (consumed && typeof timeAsk.storeId === 'string' && timeAsk.storeId) auditTarget(timeAsk.storeId, timeAsk.storeId);
@@ -1632,7 +1667,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       // D181-4：过期草稿收到确认词只回 D143。
       if (isConfirmCommand(text) && expiredSlot.expiredReminder) { expiredPendingReminder = ''; return DRAFT_EXPIRED_REREPORT; }
       if (preflightReply !== undefined) {
-        if (!active()) return 'Front Claw：请求已取消或超时，未开始新写入。';
+        if (!active()) return '请求已取消或超时，未开始新写入。';
         const markInterleaved = typeof preflightReply === 'object' && preflightReply.markInterleaved === true;
         if (markInterleaved) {
           const activePending = drafts.filter(d => d.status === 'pending' && !pendingExpired(d.expiresAt, now()));
@@ -1665,7 +1700,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       if (query) {
         const ref = query[1];
         const found = ref ? drafts.find(d => d.draftId === ref || meta(d)?.messageId === ref || meta(d)?.actionMessageId === ref) : drafts.at(-1);
-        if (!found) return 'Front Claw：没有可查的本人操作结果。';
+        if (!found) return '没有可查的本人操作结果。';
         const current = await actorFor(input.memberId);
         if (!current || !owned(found, current, input)) return DENIED;
         if (!await can(current, 'progress_self')) return ACCESS_DENIED;
@@ -1687,7 +1722,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         operationId = replay.draftId;
         const context = meta(replay)!;
         const expected = context.messageId === input.messageId ? context.fingerprint : context.actionFingerprint;
-        if (expected !== fingerprint) return 'Front Claw：同一消息内容冲突，未写入。';
+        if (expected !== fingerprint) return '同一消息内容冲突，未写入。';
         if (replay.status === 'confirming' && context.actionMessageId === input.messageId && active() && await enabled(actor)) {
           const latest = await actorFor(input.memberId);
           if (!latest || !owned(replay, latest, input)) return DENIED;
@@ -1704,9 +1739,9 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         ledgerSettled = replay.status === 'confirmed'; tag.access = needs(replay); return resultText(replay);
       }
       if (!await enabled(actor)) return DISABLED;
-      if (!active()) return 'Front Claw：请求已取消或超时，未开始新写入。';
+      if (!active()) return '请求已取消或超时，未开始新写入。';
       const slot = await advance(actor, drafts);
-      if (slot.blocked) return 'Front Claw：请求已取消或草稿版本已变化，请查原操作结果。';
+      if (slot.blocked) return '请求已取消或草稿版本已变化，请发「入账结果」查询。';
       drafts = slot.drafts;
       if (slot.expired.length > 0 && active()) await clearInterleaved(actor);
       if (slot.staleAsk) return slot.staleAsk.replacedPending ? newerPendingReply(slot.staleAsk.listed.map(i => `${i.customer ?? '未留名'} ${formatYuan(i.amount)}元`)) : newCustomerAskReply(slot.staleAsk.names);
@@ -1719,14 +1754,14 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       if (parseAskManagerChoice(text)) {
         const waitingMgr = pending.find(d => d.payload.type === 'report' && d.payload.awaitingDuplicateChoice);
         if (!waitingMgr || waitingMgr.payload.type !== 'report' || !waitingMgr.payload.awaitingDuplicateChoice) {
-          return 'Front Claw：当前没有待选择的新增或改单。没有写入。';
+          return '当前没有待选择的新增或改单。没有写入。';
         }
         return ASK_MANAGER_HINT;
       }
       if (parseAddNewChoice(text)) {
         const waiting = pending.find(d => d.payload.type === 'report' && d.payload.awaitingDuplicateChoice);
         if (!waiting || waiting.payload.type !== 'report' || !waiting.payload.awaitingDuplicateChoice) {
-          return 'Front Claw：当前没有待选择的新增或改单。没有写入。';
+          return '当前没有待选择的新增或改单。没有写入。';
         }
         const latestAdd = await actorFor(input.memberId);
         if (!latestAdd || !owned(waiting, latestAdd, input) || !await enabled(latestAdd) || !active()) return DENIED;
@@ -1741,7 +1776,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         await writesFor(input).rewriteDraft(nextAdd);
         await clearInterleaved(actor);
         const savedAdd = await store.getDraft(nextAdd.draftId);
-        if (!savedAdd) return 'Front Claw：草稿版本已变化，请查原操作结果。';
+        if (!savedAdd) return '草稿版本已变化，请发「入账结果」查询。';
         operationId = savedAdd.draftId; tag.access = needs(savedAdd);
         return resultText(savedAdd);
       }
@@ -1761,9 +1796,9 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           if (!rowChoice || rowChoice.visibility === 'peer-redacted' || !rowChoice.entryId || rowChoice.amount === undefined || !rowChoice.beforeJson) {
             tag.access = needs(waitingReport);
             if (listedChoice.some(r => r.visibility === 'peer-redacted')) return PEER_ENTRY_HINT;
-            return `Front Claw：没有第${pickCmd.index}笔，请从清单里选一个编号回复「改 ${listedChoice.filter(r => r.visibility !== 'peer-redacted')[0]?.index ?? 1}」。没有写入。`;
+            return `没有第${pickCmd.index}笔，请从清单里选一个编号回复「改 ${listedChoice.filter(r => r.visibility !== 'peer-redacted')[0]?.index ?? 1}」。没有写入。`;
           }
-          if (!policyMode) return 'Front Claw：目标设置和改账当前未开放，没有写入。';
+          if (!policyMode) return '目标设置和改账当前未开放，没有写入。';
           const newAmount = waitingReport.payload.awaitingDuplicateChoice.newAmount;
           const commandChoice = { action: 'amend' as const, amount: newAmount, index: null, personName: null, customerName: rowChoice.customerName };
           const entryChoice = await store.getEntry(rowChoice.entryId);
@@ -1771,7 +1806,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           const accessChoice = selectedCorrectionAccess(entryChoice, latestChoice);
           if (!await can(latestChoice, accessChoice.capability, entryChoice.storeId)) return ACCESS_DENIED;
           tag.access = { capability: accessChoice.capability, storeIds: [entryChoice.storeId] };
-          if (entryChoice.status !== 'confirmed' || entryVersion(entryChoice) !== rowChoice.beforeJson) return 'Front Claw：这笔在你指定前已被改动，这次没有写入，请重新发起。';
+          if (entryChoice.status !== 'confirmed' || entryVersion(entryChoice) !== rowChoice.beforeJson) return '这笔在你指定前已被改动，这次没有写入，请重新发起。';
           const changesChoice = changesFrom([entryChoice], commandChoice);
           const ctxChoice = waitingReport.payload.employeeContext;
           if (!ctxChoice) return DENIED;
@@ -1782,27 +1817,27 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           const nextChoice: Draft = { ...waitingReport, kind: 'correction', payload: nextPayloadChoice };
           nextPayloadChoice.employeeContext.itemsDigest = ledgerDigest(nextChoice)!;
           if (rowChoice.amount === newAmount) {
-            return `Front Claw：金额已经是 ${formatYuan(rowChoice.amount)}元，没有变化，没有写入。`;
+            return `金额已经是 ${formatYuan(rowChoice.amount)}元，没有变化，没有写入。`;
           }
           await writesFor(input).rewriteDraft(nextChoice);
           await clearInterleaved(actor);
           const savedChoice = await store.getDraft(nextChoice.draftId);
-          if (!savedChoice) return 'Front Claw：草稿版本已变化，请查原操作结果。';
+          if (!savedChoice) return '草稿版本已变化，请发「入账结果」查询。';
           operationId = savedChoice.draftId; tag.access = needs(savedChoice);
           return resultText(savedChoice);
         }
         const waiting = pending.find(d => d.payload.type === 'correction' && d.payload.awaitingPick);
         if (!waiting || waiting.payload.type !== 'correction' || !waiting.payload.awaitingPick) {
-          return 'Front Claw：当前没有待指定的改账清单。请先说明要改哪一笔。没有写入。';
+          return '当前没有待指定的改账清单。请先说明要改哪一笔。没有写入。';
         }
-        if (!policyMode) return 'Front Claw：目标设置和改账当前未开放，没有写入。';
+        if (!policyMode) return '目标设置和改账当前未开放，没有写入。';
         const latest = await actorFor(input.memberId);
         if (!latest || !owned(waiting, latest, input) || !await enabled(latest) || !active()) return DENIED;
         if (!await draftAllowed(latest, waiting)) return ACCESS_DENIED;
         const row = waiting.payload.awaitingPick.listed.find(item => item.index === pickCmd.index);
         if (!row || !row.entryId || row.amount === undefined || !row.beforeJson) {
           tag.access = needs(waiting);
-          return `Front Claw：没有第${pickCmd.index}笔，请从清单里选一个编号回复「改 N」。没有写入。`;
+          return `没有第${pickCmd.index}笔，请从清单里选一个编号回复「改 N」。没有写入。`;
         }
         const command = { action: 'amend' as const, amount: waiting.payload.awaitingPick.newAmount, index: null, personName: null, customerName: row.customerName };
         const entry = await store.getEntry(row.entryId);
@@ -1810,7 +1845,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         const access = selectedCorrectionAccess(entry, latest);
         if (!await can(latest, access.capability, entry.storeId)) return ACCESS_DENIED;
         tag.access = { capability: access.capability, storeIds: [entry.storeId] };
-        if (entry.status !== 'confirmed' || entryVersion(entry) !== row.beforeJson) return 'Front Claw：这笔在你指定前已被改动，这次没有写入，请重新发起。';
+        if (entry.status !== 'confirmed' || entryVersion(entry) !== row.beforeJson) return '这笔在你指定前已被改动，这次没有写入，请重新发起。';
         const changes = changesFrom([entry], command);
         const ctx = waiting.payload.employeeContext;
         if (!ctx) return DENIED;
@@ -1821,22 +1856,22 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         const next: Draft = { ...waiting, payload: nextPayload };
         nextPayload.employeeContext.itemsDigest = ledgerDigest(next)!;
         if (row.amount === waiting.payload.awaitingPick.newAmount) {
-          return `Front Claw：金额已经是 ${formatYuan(row.amount)}元，没有变化，没有写入。`;
+          return `金额已经是 ${formatYuan(row.amount)}元，没有变化，没有写入。`;
         }
         await writesFor(input).rewriteDraft(next);
         await clearInterleaved(actor);
         const saved = await store.getDraft(next.draftId);
-        if (!saved) return 'Front Claw：草稿版本已变化，请查原操作结果。';
+        if (!saved) return '草稿版本已变化，请发「入账结果」查询。';
         operationId = saved.draftId; tag.access = needs(saved);
         return resultText(saved);
       }
       // D172 / D174：读取、过期与消费均由统一挂起位负责；肯定答复仍须重过 D152。
       const savedAsk = slot.ask;
       if (savedAsk) {
-        if (/^(?:不是|取消)[。.!！]?$/.test(text.normalize('NFKC'))) return 'Front Claw：好的，这条没有记。';
+        if (/^(?:不是|取消)[。.!！]?$/.test(text.normalize('NFKC'))) return '好的，这条没有记。';
         if (isYesNewCustomerReply(text)) {
           if (pending.length || drafts.some(d => d.status === 'confirming')) {
-            return 'Front Claw：请先确认或取消当前草稿，结果未知时查原操作号。';
+            return '请先确认或取消当前草稿；如需查询原操作，请发「入账结果」。';
           }
           // R18 / D152：回「是」后再过一次单闸（原句与条目随追问一起存下）；不过就先问，不出草稿。
           const gateYes = evaluateConfirmableReportDraft({ text: savedAsk.text ?? '', today: savedAsk.businessDay, employeeNames: new Set([...(await store.listPeople()).filter(p => p.active && p.storeId === actor.storeId).map(p => p.displayName), ...(await store.listAliases(actor.storeId)).map(a => a.alias)]),
@@ -1878,14 +1913,14 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
             }
             response.occupiesPending = true;
             if (savedAsk.replacedPending) meta(choiceDraft)!.replacedPending = true;
-            if (!await saveReport(actor, choiceDraft, undefined, savedAsk)) return 'Front Claw：草稿版本已变化，请查原操作结果。';
+            if (!await saveReport(actor, choiceDraft, undefined, savedAsk)) return '草稿版本已变化，请发「入账结果」查询。';
             const savedChoice = await store.getDraft(operationId);
-            if (!savedChoice || !owned(savedChoice, latestChoice, input) || meta(savedChoice)?.fingerprint !== fingerprint) return 'Front Claw：同一消息内容冲突，未写入。';
+            if (!savedChoice || !owned(savedChoice, latestChoice, input) || meta(savedChoice)?.fingerprint !== fingerprint) return '同一消息内容冲突，未写入。';
             tag.access = needs(savedChoice);
             return `${actor.storeName}\n${resultText(savedChoice)}`;
           }
           const { fresh: addedYes, duplicates: dupYes } = await splitDuplicates(actor.storeId, savedAsk.businessDay, savedAsk.listed);
-          if (!addedYes.length) return `Front Claw：这份清单的 ${dupYes.length} 笔今天都已入账，没有新增，没有写入。如确是新的一笔，请在客户名或备注里写明区别后重发。`;
+          if (!addedYes.length) return `这份清单的 ${dupYes.length} 笔今天都已入账，没有新增，没有写入。如确是新的一笔，请在客户名或备注里写明区别后重发。`;
           const proxyYes = addedYes.some(item => item.employeeId !== actor.personId);
           operationId = hash(['employee-loop:m01', input.sessionId, input.messageId]);
           const draftYes = buildConfirmableReportDraft(gateYes.pass, { actor, input, fingerprint, operationId, businessDay: savedAsk.businessDay, added: addedYes, duplicates: dupYes });
@@ -1899,9 +1934,9 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           }
           response.occupiesPending = true;
           if (savedAsk.replacedPending) meta(draftYes)!.replacedPending = true;
-          if (!await saveReport(actor, draftYes, undefined, savedAsk)) return 'Front Claw：草稿版本已变化，请查原操作结果。';
+          if (!await saveReport(actor, draftYes, undefined, savedAsk)) return '草稿版本已变化，请发「入账结果」查询。';
           const savedYes = await store.getDraft(operationId);
-          if (!savedYes || !owned(savedYes, latestYes, input) || meta(savedYes)?.fingerprint !== fingerprint) return 'Front Claw：同一消息内容冲突，未写入。';
+          if (!savedYes || !owned(savedYes, latestYes, input) || meta(savedYes)?.fingerprint !== fingerprint) return '同一消息内容冲突，未写入。';
           tag.access = needs(savedYes);
           return `${actor.storeName}\n${resultText(savedYes)}`;
         }
@@ -1997,23 +2032,23 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         // M05：回显后预约时间已过 → 不登记（草稿保留，可「取消」后重发）。
         if (next.status !== 'void' && draft.payload.type === 'appointment') {
           const item = draft.payload.items[0]!;
-          if (!item.date || !item.time || zonedDateTime(item.date, item.time, timeZone).getTime() <= now().getTime()) return `Front Claw：预约时间已经过了，没有登记。请回复「取消」后重发。`;
+          if (!item.date || !item.time || zonedDateTime(item.date, item.time, timeZone).getTime() <= now().getTime()) return `预约时间已经过了，没有登记。请回复「取消」后重发。`;
         }
         // M04：报数确认前再查一次重发——清单里的行在回显后已被别人入账，则作废本草稿、零入账。
         const duplicateCheck = next.status !== 'void' && draft.payload.type === 'report' && !draft.payload.explicitNew
           ? await splitDuplicates(draft.storeId, draft.businessDay, draft.payload.added) : null;
         // 异步鉴权/查重也消耗原确认窗口；正常路径只多做本地判断，不增加数据库读写。
-        if (!active()) return 'Front Claw：请求已取消或超时，未开始新写入。';
+        if (!active()) return '请求已取消或超时，未开始新写入。';
         if (pendingExpired(draft.expiresAt, now())) {
           const lateSlot = await advance(actor, [draft]);
-          if (lateSlot.blocked) return 'Front Claw：草稿版本已变化，请查原操作结果。';
+          if (lateSlot.blocked) return '草稿版本已变化，请发「入账结果」查询。';
           if (lateSlot.expired.length > 0) await clearInterleaved(actor);
           if (text === '取消' && lateSlot.expired.length) return resultText(lateSlot.expired[0]!);
           return DRAFT_EXPIRED_REREPORT;
         }
         if (duplicateCheck?.duplicates.length) {
           const voided = { ...next, status: 'void', closedAt: now().toISOString(), payload: { ...next.payload, outcome: 'conflict' } } as Draft;
-          if (!await writesFor(input).transitionPending(draft, voided)) return 'Front Claw：草稿版本已变化，请查原操作结果。';
+          if (!await writesFor(input).transitionPending(draft, voided)) return '草稿版本已变化，请发「入账结果」查询。';
           await clearInterleaved(actor);
           return CONFLICT;
         }
@@ -2025,7 +2060,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
             const currentArrival = now2 ? confirmationSequence(meta(now2)?.platformIssuedAt ?? now2.createdAt, input.arrivedAt, meta(now2)?.replacedPending === true, (await input.pendingArrival!).sequence) : arrivedSequence;
             if (now2?.status === 'pending' && !sequenceBefore(meta(now2)?.pendingSequence, currentArrival)) return meta(now2)?.replacedPending ? newerPendingReply(reportLabels(now2)) : resultText(now2);
           }
-          return 'Front Claw：草稿版本已变化，请查原操作结果。';
+          return '草稿版本已变化，请发「入账结果」查询。';
         }
         if (next.status === 'void') {
           await clearInterleaved(actor);
@@ -2035,6 +2070,11 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         if (done.settled) await clearInterleaved(actor);
         if (done.settled && next.kind === 'report') await writesFor(input).putOperationRecord(d160Key(actor.personId, input.sessionId), next.draftId);
         return done.reply;
+      }
+      // 无待确认草稿时，常见确认短词（对的 / 确认 / 确认下 / 确认一下）与「对 / 确认入账」保持统一无草稿提示，不回退到格式示例；
+      // 有活跃草稿时仍不触发自动入账，保持严格确认口令边界。
+      if (pending.length === 0 && !drafts.some(d => d.status === 'confirming') && isSoftConfirmWord(text)) {
+        return NO_DRAFT;
       }
       const today = businessDate(now(), cutoff, timeZone);
       const rawText = text;
@@ -2065,15 +2105,18 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         }
       }
       // R8：标准行先走同一份语法（D125）。否定/小额小数追问（D122/D123），非今天拒（D124）。
-      const oralProjectLine = oralProjectReportLine(text);
-      const std = tryStandardReport(oralProjectLine ?? text, today);
+      const explicitStdLine = stripExplicitStandardRowLabel(text);
+      const oralProjectLine = explicitStdLine ? null : oralProjectReportLine(text);
+      const normalizedReportLine = explicitStdLine ?? oralProjectLine;
+      const stdInput = normalizedReportLine ?? text;
+      const std = tryStandardReport(stdInput, today);
       const modelAsk = async () => askReply(formatMaybeReportAsk(text, await collectConfirmedLedgerNames(store, actor.storeId)));
       // R18 / 移交项 3：D146 未见否定补报、D147 客户位残片的「先问」结论来自单闸模块（textLevelImpurity，与闸内同一函数），
       // 这里只负责在 D81 之前给出原措辞，不自己判断。
       {
-        const impurity = textLevelImpurity(text, today);
+        const impurity = textLevelImpurity(stdInput, today);
         if (impurity) {
-          return askReply(askForTextImpurity(impurity, text, await collectConfirmedLedgerNames(store, actor.storeId)));
+          return askReply(askForTextImpurity(impurity, stdInput, await collectConfirmedLedgerNames(store, actor.storeId)));
         }
       }
       // R16 / D145 撤销：不是纯标准行（标准行＋进度/查询/认不出的残片）整句交模型，报单也不单独出草稿。
@@ -2082,8 +2125,8 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       // D124：认出是报单后，非今天（含标题日、句中「昨天」）按 D81 拒；解析层本身仍返回完整/追问，以免伤历史清单解析。
       const recognized = std.status === 'complete' || std.status === 'ask';
       // D134：非今天只看报单这一半；后半句「登记明天…」不让整句被 D124 拒掉。
-      const nonToday = (std.status === 'complete' && std.report.businessDay !== today) || hasUnnegatedNonToday(compoundHead(text), today);
-      if (recognized && nonToday) return askReply(withLeftover(NOT_TODAY_REPLY, text, 'report'));
+      const nonToday = (std.status === 'complete' && std.report.businessDay !== today) || hasUnnegatedNonToday(compoundHead(rawText), today);
+      if (recognized && nonToday) return askReply(withLeftover(NOT_TODAY_REPLY, rawText, 'report'));
       if (std.status === 'ask') return askReply(clarifyQuestion(standardAskToReason(std.reason), std.detail));
       // R4：模糊金额 / 未成交 优先于清单解析和「还没定」类笼统澄清，必须先问清或拒绝，不出可确认草稿。
       // 同一份语法已经收下的标准行，不再让自然抽取把归属/行尾结构误当成约数。
@@ -2092,18 +2135,18 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         return askReply(clarifyQuestion(amountGuard.reason, amountGuard.detail));
       }
       // R7：整句金额收口（所有路径同一函数）。句中有不安全金额（出头/亏/无单位歧义小数）→ 追问，不出草稿。无金额跨度（issue=bad）放过，以免拦截查询。
-      const utteranceGuard = guardUtteranceAmounts(text, isStandardAmountLine(text) ? 'standard-line' : 'free');
+      const utteranceGuard = guardUtteranceAmounts(stdInput, isStandardAmountLine(stdInput) ? 'standard-line' : 'free');
       if (!utteranceGuard.ok && utteranceGuard.issue !== 'bad') {
         return askReply(clarifyQuestion(guardIssueToReason(utteranceGuard.issue), utteranceGuard.text));
       }
       // R2：互斥候选/未定指代/自述不确定 → 先问清楚（任何店务动作都不猜）。
-      const vague = ambiguityOf(text);
+      const vague = ambiguityOf(rawText);
       if (vague) return askReply(clarifyQuestion(vague));
       // R2：自然句报数（客人/项目 + 金额 + 可选括号员工）；有金额的报数优先于预约。
       // R2：宽松行解析会把同一行里的第二笔（「张姐680（小王）；李姐980（小美）」）吞进备注 → 这种情况改用自然句抽取，抽不清就澄清，绝不静默丢笔。
-      const looseFirst = parseReportText(text, today).status === 'none' ? parseLooseReport(text, today) : { status: 'none' as const };
+      const looseFirst = parseReportText(stdInput, today).status === 'none' ? parseLooseReport(stdInput, today) : { status: 'none' as const };
       const looseSwallowed = looseFirst.status === 'complete' && looseFirst.report.entries.some(item => /\d/.test(item.note ?? ''));
-      const natural = !oralProjectLine && parseReportText(text, today).status === 'none' && (looseFirst.status !== 'complete' || looseSwallowed) ? extractReport(text) : { status: 'none' as const };
+      const natural = !normalizedReportLine && parseReportText(text, today).status === 'none' && (looseFirst.status !== 'complete' || looseSwallowed) ? extractReport(text) : { status: 'none' as const };
       // R4（D104）：上次问过客人称呼，本次是回答。
       const askedRaw = (await store.getConfig(appointmentAskKey(actor, input)))?.trim();
       if (askedRaw && !clockReply) {
@@ -2111,8 +2154,8 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         const noName = isNoNameAnswer(text);
         const named = noName ? null : customerAnswer(text);
         if (noName || named) {
-          if (!policyMode) return 'Front Claw：预约登记当前未开放，没有写入。';
-          if (pending.length || drafts.some(d => d.status === 'confirming')) return 'Front Claw：请先确认或取消当前草稿，结果未知时查原操作号。';
+          if (!policyMode) return '预约登记当前未开放，没有写入。';
+          if (pending.length || drafts.some(d => d.status === 'confirming')) return '请先确认或取消当前草稿；如需查询原操作，请发「入账结果」。';
           let item: AppointmentPayload['items'][number];
           try { item = JSON.parse(askedRaw) as AppointmentPayload['items'][number]; }
           catch { item = { customer: '', whenText: '', note: '' }; }
@@ -2141,30 +2184,30 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           await writesFor(input).createDraft(forced);
           await clearInterleaved(actor);
           const saved = await store.getDraft(forced.draftId);
-          if (!saved || !owned(saved, latest, input)) return 'Front Claw：同一消息内容冲突，未写入。';
+          if (!saved || !owned(saved, latest, input)) return '同一消息内容冲突，未写入。';
           tag.access = needs(saved); return resultText(saved);
         }
         // 不是称呼回答：已清掉待问状态，按新消息继续。
       }
       // M05 预约：标准报数清单优先（带「金额（员工）」行的不当预约）。
-      if (clockReply || (natural.status === 'none' && parseReportText(text, today).status === 'none' && parseLooseReport(text, today).status !== 'complete')) {
+      if (clockReply || (!normalizedReportLine && natural.status === 'none' && parseReportText(text, today).status === 'none' && parseLooseReport(text, today).status !== 'complete')) {
         const timeFollowup = clockReply && timeAsk ? { clock: clockReply, originalText: timeAsk.text, requestedAt: new Date(timeAsk.issuedAt) } : undefined;
         const src = timeFollowup ? `${timeFollowup.originalText} ${timeFollowup.clock}` : appointmentClause(text);
         const flatSrc = (clockReply ? src : text).normalize('NFKC').replace(/\s+/g, '');
         const parsedApptAsk = parseAppointmentRequest(src, now(), timeZone, timeFollowup);
         if (DONT_REGISTER.test(flatSrc) && (parsedApptAsk || /约/.test(flatSrc))) {
-          return 'Front Claw：好的，没有登记或改单。';
+          return '好的，没有登记或改单。';
         }
         if (/取消/.test(flatSrc) && /约/.test(flatSrc) && !/重新约|再约|改约/.test(flatSrc) && text.trim() !== '取消') {
-          return 'Front Claw：已了解取消意向，这条没有登记或改单。如需改已登记预约请单独说明。';
+          return '已了解取消意向，这条没有登记或改单。如需改已登记预约请单独说明。';
         }
         // R4/R6（D104）：没写客人称呼 → 先问一次。「有个客人」不算已回答；必须写出称呼或明确「没留名」。
         // 先鉴权/策略：无权限或未开放时不提问、不写待问状态（与 appointmentDraft 一致）。
-        if (parsedApptAsk && (pending.length || drafts.some(d => d.status === 'confirming'))) return 'Front Claw：请先确认或取消当前草稿，结果未知时查原操作号。';
+        if (parsedApptAsk && (pending.length || drafts.some(d => d.status === 'confirming'))) return '请先确认或取消当前草稿；如需查询原操作，请发「入账结果」。';
         if (parsedApptAsk?.kind === 'request' && !parsedApptAsk.item.customerNamed) {
           const alreadyUnnamed = /没留名|未留名|没有名字|没有称呼/.test(src.normalize('NFKC').replace(/\s+/g, ''));
           if (!alreadyUnnamed) {
-            if (!policyMode) return 'Front Claw：预约登记当前未开放，没有写入。';
+            if (!policyMode) return '预约登记当前未开放，没有写入。';
             if (!await can(actor, 'appointment_submit', actor.storeId)) return ACCESS_DENIED;
             await writesFor(input).putOperationRecord(appointmentAskKey(actor, input), JSON.stringify(parsedApptAsk.item));
             return askReply(clarifyQuestion('missing_customer'));
@@ -2181,7 +2224,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           await writesFor(input).createDraft(built);
           await clearInterleaved(actor);
           const saved = await store.getDraft(built.draftId);
-          if (!saved || !owned(saved, latest, input) || meta(saved)?.fingerprint !== fingerprint) return 'Front Claw：同一消息内容冲突，未写入。';
+          if (!saved || !owned(saved, latest, input) || meta(saved)?.fingerprint !== fingerprint) return '同一消息内容冲突，未写入。';
           tag.access = needs(saved); return withLeftover(resultText(saved), text, 'appointment');
         }
       }
@@ -2192,8 +2235,8 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       const reportHolds = std.status === 'complete';
       if ((targetCommand || correctionCommand) && !reportHolds) {
         // M04：目标与更正只在策略模式开放，且每一步都过 M03 鉴权；非策略模式不扩大权限。
-        if (!policyMode) return 'Front Claw：目标设置和改账当前未开放，没有写入。';
-        if (pending.length || drafts.some(d => d.status === 'confirming')) return 'Front Claw：请先确认或取消当前草稿，结果未知时查原操作号。';
+        if (!policyMode) return '目标设置和改账当前未开放，没有写入。';
+        if (pending.length || drafts.some(d => d.status === 'confirming')) return '请先确认或取消当前草稿；如需查询原操作，请发「入账结果」。';
         const built = targetCommand ? await targetDraft(actor, targetCommand, input, fingerprint, today, tag) : await correctionDraft(actor, correctionCommand!, input, fingerprint, today, tag);
         if (typeof built === 'string') return built;
         operationId = built.draftId;
@@ -2204,17 +2247,17 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         await writesFor(input).createDraft(built);
         await clearInterleaved(actor);
         const saved = await store.getDraft(built.draftId);
-        if (!saved || !owned(saved, latest, input) || meta(saved)?.fingerprint !== fingerprint) return 'Front Claw：同一消息内容冲突，未写入。';
+        if (!saved || !owned(saved, latest, input) || meta(saved)?.fingerprint !== fingerprint) return '同一消息内容冲突，未写入。';
         tag.access = needs(saved);
         return withLeftover(resultText(saved), text, targetCommand ? 'target' : 'correction');
       }
-      const strict = parseReportText(text, today);
+      const strict = parseReportText(stdInput, today);
       // M04：没有日期标题、但每行都是标准行（如「张姐 680（小王）」）→ 按今天营业日、本人门店直接进待确认。
-      const loose = strict.status === 'none' ? parseLooseReport(text, today) : strict;
+      const loose = strict.status === 'none' ? parseLooseReport(stdInput, today) : strict;
       const people = await store.listPeople();
       // R2（D5 已定：跨店不行）：报数句里点名了他店（目录里的门店名）→ 拒绝，零写入。
       // 无论能否解析成报数：点名他店的店务请求一律拒绝（不读、不写）。
-      if (otherStoreMentioned(text, people, actor)) return withLeftover(DENIED, text, 'report');
+      if (otherStoreMentioned(rawText, people, actor) || otherStoreMentioned(stdInput, people, actor)) return withLeftover(DENIED, rawText, 'report');
       if (natural.status === 'unclear') return askReply(clarifyQuestion(natural.reason, natural.detail));
       if (looseSwallowed && natural.status !== 'complete') return askReply(clarifyQuestion('orphan_amount'));
       const parsed = std.status === 'complete' ? { status: 'complete' as const, report: std.report }
@@ -2269,17 +2312,17 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         return await modelAsk();
       }
       if (targets.some(target => !complete(target) || target!.storeId !== actor.storeId || target!.storeName !== actor.storeName)) return withLeftover(DENIED, text, 'report');
-      if (pending.some(d => d.kind !== 'report') || drafts.some(d => d.status === 'confirming')) return 'Front Claw：请先确认或取消当前草稿，结果未知时查原操作号。';
+      if (pending.some(d => d.kind !== 'report') || drafts.some(d => d.status === 'confirming')) return '请先确认或取消当前草稿；如需查询原操作，请发「入账结果」。';
       operationId = hash(['employee-loop:m01', input.sessionId, input.messageId]);
       const listed = report.entries.map((item, index) => {
         const { ownership: _own, ownershipText: _ot, compound: _c, attributedName: _an, ...base } = item;
         return { ...base, employeeId: targets[index]!.personId, employeeName: targets[index]!.displayName, amountType: 'consultant' as const };
       });
       // 先鉴权再读本店账本做重发比对：无报数/代报能力者不读账本。
-      if (actor.tier === 'owner') return withLeftover(OWNER_CANNOT_REPORT, text, 'report');
-      if (!await can(actor, listed.some(item => item.employeeId !== actor.personId) ? 'report_proxy' : 'report_self')) return withLeftover(ACCESS_DENIED, text, 'report');
+      if (actor.tier === 'owner') return withLeftover(OWNER_CANNOT_REPORT, rawText, 'report');
+      if (!await can(actor, listed.some(item => item.employeeId !== actor.personId) ? 'report_proxy' : 'report_self')) return withLeftover(ACCESS_DENIED, rawText, 'report');
       try {
-        sealDraftAmounts({ utterance: text, items: listed.map(i => ({ amount: i.amount, ...(i.amountText ? { amountText: i.amountText } : {}) })), context: isStandardAmountLine(text) ? 'standard-line' : 'free' });
+        sealDraftAmounts({ utterance: stdInput, items: listed.map(i => ({ amount: i.amount, ...(i.amountText ? { amountText: i.amountText } : {}) })), context: isStandardAmountLine(stdInput) ? 'standard-line' : 'free' });
       } catch (err) {
         if (err instanceof UnvalidatedAmountError) return askReply(clarifyQuestion(guardIssueToReason(err.issue), err.text));
         throw err;
@@ -2297,7 +2340,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           ...(item.attributedName ? { attributedName: item.attributedName } : {}),
         });
         if (detail) {
-          return withLeftover(`Front Claw：${detail}没有写入任何账目。`, text, 'report');
+          return withLeftover(`${detail}没有写入任何账目。`, rawText, 'report');
         }
       }
       // D130：只判断语法剥完（归属/客套/复合）之后剩下的备注；非白名单交给模型，桩一律追问。
@@ -2311,7 +2354,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           if (fromModel.access) tag.access = fromModel.access;
           return fromModel.kind === 'ask' ? askReply(fromModel.reply) : fromModel.reply;
         }
-        return askReply(withLeftover(`Front Claw：行尾备注「${modelNotes[0]}」需要确认后再记（请去掉该备注直接重发「客户 金额」，单回「确认」不会入账）。没有写入任何账目。`, text, 'report'));
+        return askReply(withLeftover(`行尾备注「${modelNotes[0]}」需要确认后再记（请去掉该备注直接重发「客户 金额」，单回「确认」不会入账）。没有写入任何账目。`, rawText, 'report'));
       }
       // R18 / D152 单闸（唯一出口）：在 D131 二选一、D139 新客户追问、建草稿之前算一次。二选一草稿（选「新增」后变成可确认草稿）、
       // 「是新客户」回「是」后出的草稿、以及直接出的草稿，都必须拿着这张通行证组装；闸不过一律先问。
@@ -2327,7 +2370,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         ...people.filter(p => p.active && p.storeId === actor.storeId).map(p => p.displayName),
         ...aliases.filter(a => a.storeId === actor.storeId).map(a => a.alias),
       ]);
-      const gate = evaluateConfirmableReportDraft({ text, today, employeeNames: gateEmployeeNames, liveModelAllowsDraft: false, entries: gateEntriesFor(), source: parsedSource, knownCustomerNames: await collectKnownCustomerNames(store, actor.storeId) });
+      const gate = evaluateConfirmableReportDraft({ text: stdInput, today, employeeNames: gateEmployeeNames, liveModelAllowsDraft: false, entries: gateEntriesFor(), source: parsedSource, knownCustomerNames: await collectKnownCustomerNames(store, actor.storeId) });
       input.onGate?.(gate.ok ? 'accepted' : gate.reason);
       // R6 数据兜底 + D131 包含匹配宁可多触发：已有客户名出现在这一行里就进二选一。
       const todayConfirmed = (await store.listEntries({ storeId: actor.storeId, businessDay: report.businessDay, status: 'confirmed' }))
@@ -2336,7 +2379,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       const existingNames = todayConfirmed.map(row => row.customerName).filter((n): n is string => !!n);
       const conflictNames = new Set([
         ...[...reportCustomers].filter(name => existingNames.includes(name)),
-        ...customerNameConflicts(text, existingNames, [...reportCustomers]),
+        ...customerNameConflicts(stdInput, existingNames, [...reportCustomers]),
       ]);
       const conflicts = todayConfirmed.filter(row => row.customerName && conflictNames.has(row.customerName));
       if (conflicts.length && gate.ok) {
@@ -2357,11 +2400,11 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         if (!await can(latestChoice, proxyChoice ? 'report_proxy' : 'report_self')) return ACCESS_DENIED;
 
         response.occupiesPending = true;
-        if (!await saveReport(actor, choiceDraft)) return 'Front Claw：草稿版本已变化，请查原操作结果。';
+        if (!await saveReport(actor, choiceDraft)) return '草稿版本已变化，请发「入账结果」查询。';
         const savedChoice = await store.getDraft(operationId);
-        if (!savedChoice || !owned(savedChoice, latestChoice, input) || meta(savedChoice)?.fingerprint !== fingerprint) return 'Front Claw：同一消息内容冲突，未写入。';
+        if (!savedChoice || !owned(savedChoice, latestChoice, input) || meta(savedChoice)?.fingerprint !== fingerprint) return '同一消息内容冲突，未写入。';
         tag.access = needs(savedChoice);
-        return withLeftover(`${actor.storeName}\n${resultText(savedChoice)}`, text, 'report');
+        return withLeftover(`${actor.storeName}\n${resultText(savedChoice)}`, rawText, 'report');
       }
       // D139/D153/D165：客户三档只读单闸结论；入口/循环不另判。
       if (!gate.ok && !gate.newCustomerNames) {
@@ -2370,18 +2413,18 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       if (!gate.ok && gate.newCustomerNames) {
         // R18：回「是」时按原句与条目再过一次单闸（通行证不能跨消息保存）。
         const askPayload = { storeId: actor.storeId, names: gate.newCustomerNames, listed, businessDay: report.businessDay,
-          expiresAt: zonedDateTime(report.businessDay, cutoff, timeZone).toISOString(), text, gateEntries: gateEntriesFor(), source: parsedSource };
+          expiresAt: zonedDateTime(report.businessDay, cutoff, timeZone).toISOString(), text: stdInput, gateEntries: gateEntriesFor(), source: parsedSource };
         const latestAsk = await actorFor(input.memberId);
         if (!latestAsk || !same(latestAsk) || !await enabled(latestAsk) || !active()) return DENIED;
         if (!await can(latestAsk, listed.some(item => item.employeeId !== actor.personId) ? 'report_proxy' : 'report_self')) return ACCESS_DENIED;
 
         response.occupiesPending = true;
-        if (!await saveReport(actor, undefined, { key: newCustomerAskKey(actor.personId, input.sessionId), value: JSON.stringify({ ...askPayload, version: operationId, issuedAt: now().toISOString(), ...(input.arrivedAt ? { platformIssuedAt: input.arrivedAt } : {}), ...(expiredPendingReminder ? { replacedPending: true } : {}) }) })) return 'Front Claw：草稿版本已变化，请查原操作结果。';
+        if (!await saveReport(actor, undefined, { key: newCustomerAskKey(actor.personId, input.sessionId), value: JSON.stringify({ ...askPayload, version: operationId, issuedAt: now().toISOString(), ...(input.arrivedAt ? { platformIssuedAt: input.arrivedAt } : {}), ...(expiredPendingReminder ? { replacedPending: true } : {}) }) })) return '草稿版本已变化，请发「入账结果」查询。';
         return newCustomerAskReply(gate.newCustomerNames);
       }
       if (!gate.ok) return await modelAsk();
       const { fresh: added, duplicates } = await splitDuplicates(actor.storeId, report.businessDay, listed);
-      if (!added.length) return `Front Claw：这份清单的 ${duplicates.length} 笔今天都已入账，没有新增，没有写入。如确是新的一笔，请在客户名或备注里写明区别后重发。`;
+      if (!added.length) return `这份清单的 ${duplicates.length} 笔今天都已入账，没有新增，没有写入。如确是新的一笔，请在客户名或备注里写明区别后重发。`;
       const proxy = added.some(item => item.employeeId !== actor.personId);
       const draft = buildConfirmableReportDraft(gate.pass, { actor, input, fingerprint, operationId, businessDay: report.businessDay, added, duplicates });
       const latest = await actorFor(input.memberId);
@@ -2390,9 +2433,9 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       if (!await can(latest, proxy ? 'report_proxy' : 'report_self')) return ACCESS_DENIED;
 
       response.occupiesPending = true;
-      if (!await saveReport(actor, draft)) return 'Front Claw：草稿版本已变化，请查原操作结果。';
+      if (!await saveReport(actor, draft)) return '草稿版本已变化，请发「入账结果」查询。';
       const saved = await store.getDraft(operationId);
-      if (!saved || !owned(saved, latest, input) || meta(saved)?.fingerprint !== fingerprint) return 'Front Claw：同一消息内容冲突，未写入。';
+      if (!saved || !owned(saved, latest, input) || meta(saved)?.fingerprint !== fingerprint) return '同一消息内容冲突，未写入。';
       tag.access = needs(saved);
       const head = `${actor.storeName}\n${resultText(saved)}`;
       // R3/R4：报单＋本人进度仍办完（D96）；其余未办部分必须明说，不因带数字而跳过。
@@ -2402,15 +2445,15 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         if (!same(current) || !await can(current!, 'progress_self')) return `${head}\n后半句「${tail}」没有办：你当前没有查进度的权限。`;
         const progress = await tools.myProgress(actor.accountId);
         tag.access = { ...needs(saved), additionalCapability: 'progress_self' };
-        return `${head}\n后半句「${tail}」——已查（上面这笔还没确认，不算在内）：\n${progress.reply.replace(/^Front Claw[：:]?/, '')}`;
+        return `${head}\n后半句「${tail}」——已查（上面这笔还没确认，不算在内）：\n${progress.reply.replace(/^Front Claw[：:]?\s*/, '')}`;
       }
-      return withLeftover(head, text, 'report');
+      return withLeftover(head, rawText, 'report');
     };
     let text: string;
     let pendingReminder = '';
     try {
       text = await run();
-      if (text === ACCESS_DENIED || text === DENIED || text === NOT_FOUND_OR_DENIED || text === POLICY_CHANGED) auditDecision('denied');
+      if (text === ACCESS_DENIED || text === ACCESS_CONFIG_ERROR || text === DENIED || text === NOT_FOUND_OR_DENIED || text === POLICY_CHANGED || text.startsWith('不能做——')) auditDecision('denied');
       else if (tag.access) auditDecision('read');
       // D182：追问未占用新挂起位时，回显原挂起项使用的确认口令。
       if (response.kind === 'ask' && !response.occupiesPending && pendingSnapshot) {
@@ -2433,11 +2476,11 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       else if (error instanceof FencedWriteRejected) { ledgerSettled = false; text = STALE_CONSUMER; }
       else if (error instanceof CommitContentionRejected) {
         outcome = 'unavailable'; ledgerSettled = false;
-        text = 'Front Claw：本次提交因争用已回滚，请查原操作结果；不要另报一笔。';
+        text = '本次提交因争用已回滚，请发「入账结果」查询；不要另报一笔。';
       }
       else {
       outcome = 'unavailable';
-      text = `Front Claw：账本暂不可用，结果未知；请查「入账结果 ${operationId ?? input.messageId ?? ''}」，不要另报一笔。`;
+      text = '账本暂不可用，结果未知；请发「入账结果」查询原操作，不要另报一笔。';
       }
     }
     if (outcome === 'unavailable') auditDecision('unknown');

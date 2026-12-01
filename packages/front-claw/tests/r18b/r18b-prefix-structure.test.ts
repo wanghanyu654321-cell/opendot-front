@@ -39,7 +39,7 @@ describe('R18b 第三轮：未知客户位的姓名结构', () => {
       expect(evaluateConfirmableReportDraft({ ...base, text }))
         .toEqual({ ok: false, reason: 'new-customer', newCustomerNames: [customer] });
       const w = await worldM05();
-      expect(await w.call('m-zhao', text)).toBe(`Front Claw：是新客户「${customer}」吗？`);
+      expect(await w.call('m-zhao', text)).toBe(`是新客户「${customer}」吗？`);
       expect(await w.base.listDrafts()).toHaveLength(0);
       expect(await w.call('m-zhao', '是')).toContain(`客户：${customer}`);
       expect(await w.base.listDrafts({ status: 'pending' })).toHaveLength(1);

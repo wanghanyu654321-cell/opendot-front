@@ -43,7 +43,7 @@ describe('R14 回归：新增一笔', () => {
     const w = await worldM05();
     const before = JSON.stringify(await w.snapshot());
     const r = await w.call('m-zhao', '新增一笔');
-    expect(r).toBe('Front Claw：当前没有待选择的新增或改单。没有写入。');
+    expect(r).toBe('当前没有待选择的新增或改单。没有写入。');
     expect(JSON.stringify(await w.snapshot())).toBe(before);
   });
 
@@ -52,7 +52,7 @@ describe('R14 回归：新增一笔', () => {
     expect(await w.call('m-zhao', '周老师 880')).toMatch(/还没入账/);
     const before = JSON.stringify(await w.snapshot());
     const r = await w.call('m-zhao', '新增一笔');
-    expect(r).toBe('Front Claw：当前没有待选择的新增或改单。没有写入。');
+    expect(r).toBe('当前没有待选择的新增或改单。没有写入。');
     expect(JSON.stringify(await w.snapshot())).toBe(before);
     await w.call('m-zhao', '取消');
   });

@@ -22,7 +22,7 @@ async function make() {
 }
 
 
-const NOT_TODAY = 'Front Claw：目前只能报今天的单，补报请找店长。';
+const NOT_TODAY = '目前只能报今天的单，补报请找店长。';
 
 describe('R3a 今天日期标题清单', () => {
   for (const header of ['12号B店', '11月12日B店', '11月12日 B店', '11.12 B店', '11/12B店']) {

@@ -125,7 +125,7 @@ function createReportHandler(options:Omit<BotReportOptions,'mode'>&{mode:'isolat
   if(storeAssistant&&(!options.unifiedAssistant||storeAssistant.employeeLoop)&&storeUtterance){
    storeTurn=true;
    const budgetDeadline=Math.min(input.deadline,performance.now()+STORE_RESULT_BUDGET_MS);
-   if(input.signal.aborted||performance.now()>=budgetDeadline)storeContent='Front Claw：这次没处理完，没有入账。请再发一次。';
+   if(input.signal.aborted||performance.now()>=budgetDeadline)storeContent='这次没处理完，没有入账。请再发一次。';
    else{
     const child=new AbortController(),abort=()=>child.abort();
     const timer=setTimeout(abort,Math.max(0,budgetDeadline-performance.now()));
@@ -134,8 +134,8 @@ function createReportHandler(options:Omit<BotReportOptions,'mode'>&{mode:'isolat
     try{
      const listed=employees.find(employee=>employee.accountId===context.identity.accountId);
      if(!child.signal.aborted)await storeAssistant.remember({memberId:event.memberId,accountId:context.identity.accountId,personId:actor.employeeId,displayName:actor.employeeName,storeId:scope.store,storeName:listed?.storeName||scope.store,tier:context.roles.includes('manager')?'manager':'employee',roles:context.roles});
-     const handled=child.signal.aborted&&rawText!=='入账结果'?{replies:['Front Claw：这次没处理完，没有入账。请再发一次。']}:await storeAssistant.handleMessage({memberId:event.memberId,text:rawText,pendingArrival,arrivedAt:event.createTime===undefined?undefined:new Date(event.createTime*1000).toISOString(),messageId:event.messageId,sessionId:hash(JSON.stringify([context.channel.corpId,event.botId,event.memberId,context.identity.accountId,context.identity.workspaceJid,scope.store])),bindingVersion:context.channel.bindingVersion,signal:child.signal,deadline:budgetDeadline});
-     storeContent=handled.replies.map(line=>line.trim()).filter(Boolean).join('\n')||'Front Claw：这次没有处理成。';
+     const handled=child.signal.aborted&&rawText!=='入账结果'?{replies:['这次没处理完，没有入账。请再发一次。']}:await storeAssistant.handleMessage({memberId:event.memberId,text:rawText,pendingArrival,arrivedAt:event.createTime===undefined?undefined:new Date(event.createTime*1000).toISOString(),messageId:event.messageId,sessionId:hash(JSON.stringify([context.channel.corpId,event.botId,event.memberId,context.identity.accountId,context.identity.workspaceJid,scope.store])),bindingVersion:context.channel.bindingVersion,signal:child.signal,deadline:budgetDeadline});
+     storeContent=handled.replies.map(line=>line.trim()).filter(Boolean).join('\n')||'这次没有处理成。';
      ledgerSettled=handled.ledgerSettled===true;
     }finally{clearTimeout(timer);input.signal.removeEventListener('abort',onParent);}
    }
@@ -207,7 +207,7 @@ function createReportHandler(options:Omit<BotReportOptions,'mode'>&{mode:'isolat
   let unifiedContent:string|undefined;
   if(!storeTurn&&options.unifiedAssistant&&event.action.kind==='text'&&!reservedReply){
    const unified=await options.unifiedAssistant.handleMessage({memberId:event.memberId,text:event.action.text,signal:input.signal,deadline:input.deadline});
-   unifiedContent=unified.replies.map(line=>line.trim()).filter(Boolean).join('\n')||'Front Claw：这次没有处理成。';
+   unifiedContent=unified.replies.map(line=>line.trim()).filter(Boolean).join('\n')||'这次没有处理成。';
   }
   let result:BotReportResult;
   try{

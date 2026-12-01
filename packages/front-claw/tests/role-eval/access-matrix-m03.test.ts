@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ACCESS_DENIED } from '../../src/role-eval/employee-loop.js';
+import { ACCESS_CONFIG_ERROR, ACCESS_DENIED } from '../../src/role-eval/employee-loop.js';
 import { ACCESS_POLICY_KEY, enableOptInForMember, updateAccessPolicy, type AccessPolicy } from '../../src/role-eval/access-policy.js';
 import { MARKETING_UNAVAILABLE } from '../../src/role-eval/employee-entry.js';
 import { createPostgresPerformanceStore, migratePerformance } from '../../src/role-eval/performance-postgres.js';
@@ -7,7 +7,7 @@ import type { PerformanceStore, Person, Tier } from '../../src/role-eval/perform
 import { basePeople, baseMembers, NOW, policy, world } from './access-fixture-m03.js';
 import { MemorySql } from './sql-fixture.js';
 
-const NOT_FOUND = 'Front Claw：查不到，或你没有权限查看。';
+const NOT_FOUND = '查不到，或你没有权限查看。';
 const at = NOW.toISOString();
 type W = Awaited<ReturnType<typeof world>>;
 /** 拒绝时：回复正确、零业务读（不读账本）、零写、零通知。 */
@@ -38,10 +38,10 @@ describe('M03 三档矩阵（A店员工 / A店店长 / B店店长 / 只授权A�
     // 无权查他人时连人员目录和别名都不读。
     expect(w.spy.reads.some(read => read.method === 'listPeople' || read.method === 'listAliases')).toBe(false);
     await denied(w, 'm-lin', '小赵的进度', NOT_FOUND);
-    await denied(w, 'm-lin', '经营汇总', ACCESS_DENIED);
+    await denied(w, 'm-lin', '经营汇总', '不能做——你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」。没有读取或写入任何账目。');
     await denied(w, 'm-lin', '经营汇总 测试B店', NOT_FOUND);
-    await denied(w, 'm-lin', '谁没报', ACCESS_DENIED);
-    await denied(w, 'm-lin', '门店排名', ACCESS_DENIED);
+    await denied(w, 'm-lin', '谁没报', '不能做——你没有权限查看今天未报数名单，这个需要店长来查；查自己的请发「我的进度」。没有读取或写入任何账目。');
+    await denied(w, 'm-lin', '门店排名', '不能做——你没有权限查看门店排名，这个需要店长或老板来查；查自己的请发「我的进度」。没有读取或写入任何账目。');
   });
   it('A店店长：本店他人进度、汇总、没报名单可查，只读 A 店；B店与排名拒绝', async () => {
     const w = await world();
@@ -106,14 +106,14 @@ describe('M03 反例：伪造、空配置、坏配置、旧缓存、旧草稿', 
   it('空配置：策略缺失时所有人（含店长/老板）的读写全拒，零业务读', async () => {
     const w = await world({ policyRaw: null });
     for (const [member, text] of [['m-zhou', '经营汇总'], ['m-boss', '门店排名'], ['m-lin', '我的进度'], ['m-wang-yj', '12号测试B店\n560（小赵）'], ['m-wang-yj', '对'], ['m-wang-yj', '入账结果']] as const)
-      await denied(w, member, text, ACCESS_DENIED);
+      await denied(w, member, text, ACCESS_CONFIG_ERROR);
     expect(w.spy.reads.some(read => read.method === 'listDrafts')).toBe(false);
   });
   it('坏配置：JSON 损坏、未知能力、多余字段 → 全拒', async () => {
     for (const raw of ['{"version":', JSON.stringify({ ...policy(1), enterprise: ['report_self', 'root'] }), JSON.stringify({ ...policy(1), override: { ownerAccountIds: ['a-lin'] } })]) {
       const w = await world({ policyRaw: raw });
-      await denied(w, 'm-boss', '门店排名', ACCESS_DENIED);
-      await denied(w, 'm-wang-yj', '12号测试B店\n560（小赵）', ACCESS_DENIED);
+      await denied(w, 'm-boss', '门店排名', ACCESS_CONFIG_ERROR);
+      await denied(w, 'm-wang-yj', '12号测试B店\n560（小赵）', ACCESS_CONFIG_ERROR);
     }
   });
   it('未启用策略（旧模式）不开放任何管理查询', async () => {
@@ -200,8 +200,8 @@ describe('M03 苏晓禾逐级降级（合成数据：老板 → 店长 → 员�
     expect(await allowed(w, 'm-wang-yj', '经营汇总', ['s-b'])).toContain('测试B店');
     // 店长 → 员工
     await stage(w.base, 3, 'employee');
-    await denied(w, 'm-wang-yj', '经营汇总', ACCESS_DENIED);
-    await denied(w, 'm-wang-yj', '谁没报', ACCESS_DENIED);
+    await denied(w, 'm-wang-yj', '经营汇总', '不能做——你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」。没有读取或写入任何账目。');
+    await denied(w, 'm-wang-yj', '谁没报', '不能做——你没有权限查看今天未报数名单，这个需要店长来查；查自己的请发「我的进度」。没有读取或写入任何账目。');
     await denied(w, 'm-wang-yj', '小赵的进度', NOT_FOUND);
     expect(await allowed(w, 'm-wang-yj', '我的进度', ['s-b'])).toContain('100');
     expect(await w.call('m-wang-yj', '12号测试B店\n560（小赵）')).toContain('代报');

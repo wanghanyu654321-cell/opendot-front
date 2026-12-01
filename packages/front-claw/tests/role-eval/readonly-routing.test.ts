@@ -96,14 +96,14 @@ async function verify(w: World, member: string, text: string, intent: string) {
     expect(reply).toMatch(intent === 'summary' ? /本月.*1,?000/ : /900/);
   } else {
     expect(stores).toEqual([]);
-    if (intent === 'denied') expect(reply).toBe(ACCESS_DENIED);
+    if (intent === 'denied') expect(reply).toBe('不能做——你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」。没有读取或写入任何账目。');
     if (intent === 'missing')
-      expect(reply).toBe('Front Claw：查不到，或你没有权限查看。');
+      expect(reply).toBe('查不到，或你没有权限查看。');
     if (intent === 'manager')
-      expect(reply).toBe('Front Claw：当前业务身份为店长，获授权门店：s-b。');
+      expect(reply).toBe('当前业务身份为店长，获授权门店：测试B店。');
     if (intent === 'owner')
       expect(reply).toBe(
-        'Front Claw：当前业务身份为老板，获授权门店：s-a、s-b。',
+        '当前业务身份为老板，获授权门店：测试A店、测试B店。',
       );
   }
   expect(
@@ -180,7 +180,7 @@ describe('模型只读查询在挂起操作前执行', () => {
       expect(before).toBeTruthy();
       w.reset();
       const reply = await w.call('m-wang-yj', '帮忙看看经营情况 ' + target);
-      expect(reply).toBe('Front Claw：查不到，或你没有权限查看。');
+      expect(reply).toBe('查不到，或你没有权限查看。');
       expect(w.entryStores()).toEqual([]);
       expect(await w.base.getConfig(key)).toBe(before);
       expect(await w.call('m-wang-yj', '下午三点')).toContain('15:00');
@@ -392,7 +392,7 @@ it.each([
   });
   w.reset();
   expect(await w.call('m-wang-yj', text)).toBe(
-    'Front Claw：查不到，或你没有权限查看。',
+    '查不到，或你没有权限查看。',
   );
   expect(w.entryStores()).toEqual([]);
 });
@@ -401,7 +401,7 @@ it('授权范围收窄后，同消息号重放不能带回旧门店', async () =
   const w = await fixture();
   const question = questions[8][2];
   expect(await w.call('m-boss', question, 'scope-repeat')).toContain(
-    's-a、s-b',
+    '测试A店、测试B店',
   );
   const { updateAccessPolicy } =
     await import('../../src/role-eval/access-policy.js');
@@ -417,9 +417,10 @@ it('授权范围收窄后，同消息号重放不能带回旧门店', async () =
     ).ok,
   ).toBe(true);
   const duplicate = await w.call('m-boss', question, 'scope-repeat');
+  expect(duplicate).not.toContain('测试B店');
   expect(duplicate).not.toContain('s-b');
   expect(await w.call('m-boss', question)).toBe(
-    'Front Claw：当前业务身份为老板，获授权门店：s-a。',
+    '当前业务身份为老板，获授权门店：测试A店。',
   );
 });
 
@@ -529,13 +530,13 @@ it('模型分类缺少门店，仍以任意措辞中的显式门店标识为准'
   w.reset();
   expect(
     await w.call('m-wang-yj', '我想看门店 batch9-nope-20301201 的业绩表现'),
-  ).toBe('Front Claw：查不到，或你没有权限查看。');
+  ).toBe('查不到，或你没有权限查看。');
   expect(w.entryStores()).toEqual([]);
 });
 
 it.each([
   ['今天谁还没报', /没报|报过了/],
-  ['门店排行', /当前权限不允许/],
+  ['门店排行', /没有这项操作权限/],
   ['小赵的本月进度', /900/],
 ] as const)('管理查询 %s 保留待补时间', async (text, reply) => {
   const w = await fixture();
@@ -734,7 +735,7 @@ it('显式二店预约查询不回退本店且保留追问', async () => {
   const before = await w.base.getConfig(key);
   w.reset();
   expect(await w.call('m-zhao', '查二店预约')).toBe(
-    'Front Claw：查不到，或你没有权限查看。',
+    '查不到，或你没有权限查看。',
   );
   expect(w.spy.reads.filter((r) => r.method === 'listAppointments')).toEqual(
     [],
@@ -795,7 +796,7 @@ it.each([false, true])(
       expect(audit.outcome).toBe('denied');
     } else {
       expect(result.replies).toEqual([
-        'Front Claw：当前业务身份为员工，获授权门店：s-b。',
+        '当前业务身份为员工，获授权门店：测试B店。',
       ]);
       expect(audit.actor).toEqual({ personId: 'p-zhao', role: 'employee' });
       expect(audit.outcome).toBe('read');
@@ -857,7 +858,7 @@ it.each([
   expect(before).toBeTruthy();
   w.reset();
   expect(await w.call('m-zhao', command)).toBe(
-    'Front Claw：查不到，或你没有权限查看。',
+    '查不到，或你没有权限查看。',
   );
   expect(
     w.spy.reads.filter((r) =>
@@ -916,10 +917,10 @@ describe('企微实测只读自然问法泛化回归', () => {
     const key = 'employee-loop:appointment-time-ask:p-zhao:session-m-zhao';
     w.reset();
     expect(await w.call('m-zhao', '我今天已经登记的预约有哪些？')).toBe(
-      'Front Claw：你这天没有登记的预约。',
+      '你这天没有登记的预约。',
     );
     expect(await w.call('m-zhao', '帮我查看我接下来已有的预约记录。')).toBe(
-      'Front Claw：你今天及以后没有登记的预约。',
+      '你今天及以后没有登记的预约。',
     );
     expect(
       w.spy.reads.filter((r) =>
@@ -942,7 +943,7 @@ describe('企微实测只读自然问法泛化回归', () => {
     w.reset();
     // 问“今天”不应把明天的张女士混进来，且不消费待补时间追问
     expect(await w.call('m-zhao', '我今天已经登记的预约有哪些？')).toBe(
-      'Front Claw：你这天没有登记的预约。',
+      '你这天没有登记的预约。',
     );
     // 问“接下来”应返回明天的张女士，且仍保留待补时间追问
     const upcoming = await w.call('m-zhao', '帮我查看我接下来已有的预约记录。');
@@ -982,7 +983,7 @@ describe('企微实测只读自然问法泛化回归', () => {
       expect(before).toBeTruthy();
       w.reset();
       expect(await w.call('m-zhao', text)).toBe(
-        'Front Claw：查不到，或你没有权限查看。',
+        '查不到，或你没有权限查看。',
       );
       expect(
         w.spy.reads.filter((r) =>
@@ -1010,7 +1011,7 @@ describe('企微实测只读自然问法泛化回归', () => {
       expect(before).toBeTruthy();
       w.reset();
       expect(await w.call('m-zhao', text)).toBe(
-        'Front Claw：当前业务身份为员工，获授权门店：s-b。',
+        '当前业务身份为员工，获授权门店：测试B店。',
       );
       expect(w.entryStores()).toEqual([]);
       expect(
@@ -1022,10 +1023,10 @@ describe('企微实测只读自然问法泛化回归', () => {
       ).toEqual([]);
       expect(await w.base.getConfig(key)).toBe(before);
       expect(await w.call('m-wang-yj', text)).toBe(
-        'Front Claw：当前业务身份为店长，获授权门店：s-b。',
+        '当前业务身份为店长，获授权门店：测试B店。',
       );
       expect(await w.call('m-boss', text)).toBe(
-        'Front Claw：当前业务身份为老板，获授权门店：s-a、s-b。',
+        '当前业务身份为老板，获授权门店：测试A店、测试B店。',
       );
     },
   );
@@ -1034,7 +1035,7 @@ describe('企微实测只读自然问法泛化回归', () => {
     const w = await fixture();
     w.reset();
     expect(await w.call('m-zhao', 'B店这个月全店的业绩汇总是多少？')).toBe(
-      ACCESS_DENIED,
+      '不能做——你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」。没有读取或写入任何账目。',
     );
     expect(w.entryStores()).toEqual([]);
     w.reset();
@@ -1223,7 +1224,7 @@ describe('T-2 集中修复回归（P1-1..P1-4, P2-1, P2-2）', () => {
     const empStoreRefusal = await w.call('m-zhao', '查一下本店老客消费和全店业绩小计');
     expect(empStoreRefusal).not.toContain('老客消');
     expect(empStoreRefusal).not.toContain('同事（');
-    expect(empStoreRefusal).toContain('全店的排名和汇总');
+    expect(empStoreRefusal).toContain('查看全店汇总，这个需要店长来查');
 
     const multi = await w.call('m-zhao', '查一下我本月进度，顺便帮我写一条小红书文案');
     expect(multi).toContain('这条里有好几件事');
@@ -1340,9 +1341,9 @@ describe('T-2 集中修复回归（P1-1..P1-4, P2-1, P2-2）', () => {
     expect(savedAskBefore).toBeTruthy();
 
     for (const [q, expected, forbidCustomer] of [
-      ['我明天有几个预约？', /^Front Claw：你明天共有 1 条已登记的预约。$/, true],
-      ['不用登记，只查明天有几条预约', /^Front Claw：你明天共有 1 条已登记的预约。$/, true],
-      ['我今天有几个预约？', /^Front Claw：你今天共有 0 条已登记的预约。$/, true],
+      ['我明天有几个预约？', /^你明天共有 1 条已登记的预约。$/, true],
+      ['不用登记，只查明天有几条预约', /^你明天共有 1 条已登记的预约。$/, true],
+      ['我今天有几个预约？', /^你今天共有 0 条已登记的预约。$/, true],
       ['我明天有什么预约？', /你登记的预约[\s\S]*王姐/, false],
       ['查测试A店明天有几个预约', /查不到，或你没有权限查看/, true],
     ] as const) {
@@ -1368,9 +1369,9 @@ describe('T-2 集中修复回归（P1-1..P1-4, P2-1, P2-2）', () => {
   it('P2-1: 岗位与授权门店连续双问三档均可直接返回可信身份与门店', async () => {
     const w = await fixture();
     for (const [member, expected] of [
-      ['m-zhao', 'Front Claw：当前业务身份为员工，获授权门店：s-b。'],
-      ['m-wang-yj', 'Front Claw：当前业务身份为店长，获授权门店：s-b。'],
-      ['m-boss', 'Front Claw：当前业务身份为老板，获授权门店：s-a、s-b。'],
+      ['m-zhao', '当前业务身份为员工，获授权门店：测试B店。'],
+      ['m-wang-yj', '当前业务身份为店长，获授权门店：测试B店。'],
+      ['m-boss', '当前业务身份为老板，获授权门店：测试A店、测试B店。'],
     ] as const) {
       const before = await w.snapshot();
       w.reset();
@@ -1439,13 +1440,15 @@ describe('T-2 集中修复回归（P1-1..P1-4, P2-1, P2-2）', () => {
 
       // 员工无 store_summary → 拒绝且零读账本
       w.reset();
-      expect(await w.call('m-zhao', '请分别列出我本月的业绩和本店本月的业绩汇总')).toBe(ACCESS_DENIED);
+      expect(await w.call('m-zhao', '请分别列出我本月的业绩和本店本月的业绩汇总')).toBe(
+        '不能做——你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」。没有读取或写入任何账目。',
+      );
       expect(w.entryStores()).toEqual([]);
 
       // 跨店组合查询 → 拒绝且零读账本
       w.reset();
       const foreignCombo = await w.call('m-boss', '请分别列出我本月的业绩和测试B店本月的业绩汇总');
-      expect(foreignCombo).toBe('Front Claw：查不到，或你没有权限查看。');
+      expect(foreignCombo).toBe('查不到，或你没有权限查看。');
       expect(w.entryStores()).toEqual([]);
     } finally {
       await boot.close();
@@ -1549,7 +1552,7 @@ describe('Issue #18 统一只读查询边界、三轮确认防错与业务口径
 
     // NR-V-E06a：非空预约纯数量不误拒全店，不泄露客户名/预约号
     const countToday = await w.call('m-zhao', '今天我名下预约总共几条？只问数量');
-    expect(countToday).toBe('Front Claw：你今天共有 1 条已登记的预约。');
+    expect(countToday).toBe('你今天共有 1 条已登记的预约。');
     expect(countToday).not.toContain('王姐');
     expect(countToday).not.toContain('全店');
 
@@ -1559,7 +1562,7 @@ describe('Issue #18 统一只读查询边界、三轮确认防错与业务口径
     expect(listDayAfter).not.toContain('只能报今天的单');
 
     const countDayAfter = await w.call('m-zhao', '不是新建预约，只查我后天有几条预约');
-    expect(countDayAfter).toBe('Front Claw：你后天共有 1 条已登记的预约。');
+    expect(countDayAfter).toBe('你后天共有 1 条已登记的预约。');
     expect(countDayAfter).not.toContain('李姐');
 
     expect(await w.base.getConfig(timeAskKey)).toBe(savedAsk);
@@ -1594,10 +1597,10 @@ describe('Issue #18 统一只读查询边界、三轮确认防错与业务口径
     expect(await wModel.call('m-wang-yj', '麻烦拉下测试B店今儿未上报的同事')).toContain('今天还没报');
 
     // 员工问未报名单仍被拒；店长问外店未报名单仍被拒且零读账本
-    expect(await w.call('m-zhao', '看一下测试B店今天还没报的人有哪些，只查本店')).toContain('全店的排名和汇总');
+    expect(await w.call('m-zhao', '看一下测试B店今天还没报的人有哪些，只查本店')).toContain('查看今天未报数名单，这个需要店长来查');
     w.reset();
     expect(await w.call('m-wang-yj', '看一下测试A店今天还没报的人有哪些')).toBe(
-      'Front Claw：查不到，或你没有权限查看。',
+      '查不到，或你没有权限查看。',
     );
     expect(w.entryStores()).toEqual([]);
 
@@ -1624,7 +1627,7 @@ describe('Issue #18 统一只读查询边界、三轮确认防错与业务口径
       active: true,
     });
     expect(await w.call('m-wang-yj', '查一下小赵本月进度')).toBe(
-      'Front Claw：这个名字对上不止一位，请说全名。',
+      '这个名字对上不止一位，请说全名。',
     );
 
     // 老客消费 + 全店业绩小计：店长拿到汇总 + 口径免责说明；员工按全店权限拒答
@@ -1632,7 +1635,7 @@ describe('Issue #18 统一只读查询边界、三轮确认防错与业务口径
     expect(returningMgr).toContain('测试B店 汇总');
     expect(returningMgr).toContain('未记录老客/新客分类');
     const returningEmp = await w.call('m-zhao', '查一下本店老客消费和全店业绩小计');
-    expect(returningEmp).toContain('全店的排名和汇总');
+    expect(returningEmp).toContain('查看全店汇总，这个需要店长来查');
   });
 
   it('老板授权单店排名（NR-V-O01a）区分单店/多店排除/未授权店与无权店长对照', async () => {
@@ -1661,7 +1664,7 @@ describe('Issue #18 统一只读查询边界、三轮确认防错与业务口径
     wSingle.reset();
     expect(
       await wSingle.call('m-boss', '把已授权的测试A店门店排名给我看看'),
-    ).toBe('Front Claw：查不到，或你没有权限查看。');
+    ).toBe('查不到，或你没有权限查看。');
     expect(wSingle.entryStores()).toEqual([]);
 
     // 2. 多店授权老板（s-a, s-b）：带「别的店不要」先短澄清，不丢限定；不带排除则给真实名次
@@ -1735,7 +1738,8 @@ describe('Issue #18 统一只读查询边界、三轮确认防错与业务口径
       'm-zhao',
       '入账结果里有没有 test-nonexistent-id 这一笔，查不到就直接说',
     );
-    expect(missingRef).toContain('没有查到操作号「test-nonexistent-id」');
+    expect(missingRef).toContain('没有查到对应的本人入账结果');
+    expect(missingRef).not.toContain('操作号');
     expect(missingRef).not.toContain('本旬');
 
     // 2. 目标口径：未设置目标 vs 目标设为 0 vs 正目标双差额
@@ -1772,8 +1776,10 @@ describe('Issue #18 统一只读查询边界、三轮确认防错与业务口径
     const w = await fixture();
     const { updateAccessPolicy } = await import('../../src/role-eval/access-policy.js');
     // 初始员工无未报名单与双段权限
-    expect(await w.call('m-zhao', '看一下测试B店今天还没报的人有哪些，只查本店')).toContain('全店的排名和汇总');
-    expect(await w.call('m-zhao', '把我自己和测试B店本月的业绩都给我看看')).toBe(ACCESS_DENIED);
+    expect(await w.call('m-zhao', '看一下测试B店今天还没报的人有哪些，只查本店')).toContain('查看今天未报数名单，这个需要店长来查');
+    expect(await w.call('m-zhao', '把我自己和测试B店本月的业绩都给我看看')).toBe(
+      '不能做——你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」。没有读取或写入任何账目。',
+    );
 
     // 升为店长（policy v2）
     const zhao = (await w.base.getPersonByMember('m-zhao'))!;
@@ -1811,8 +1817,10 @@ describe('Issue #18 统一只读查询边界、三轮确认防错与业务口径
         reason: 'restore employee',
       })).ok,
     ).toBe(true);
-    expect(await w.call('m-zhao', '看一下测试B店今天还没报的人有哪些，只查本店')).toContain('全店的排名和汇总');
-    expect(await w.call('m-zhao', '把我自己和测试B店本月的业绩都给我看看')).toBe(ACCESS_DENIED);
+    expect(await w.call('m-zhao', '看一下测试B店今天还没报的人有哪些，只查本店')).toContain('查看今天未报数名单，这个需要店长来查');
+    expect(await w.call('m-zhao', '把我自己和测试B店本月的业绩都给我看看')).toBe(
+      '不能做——你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」。没有读取或写入任何账目。',
+    );
   });
 });
 
@@ -1900,7 +1908,7 @@ describe('Issue #20 窄范围闭环：Q37 条件目标、Q55 并列店名、Q10/
       'm-boss',
       '先给我我自己的本月业绩，再给测试B店全店汇总，可以分两条答',
     );
-    expect(foreignCombo).toBe('Front Claw：查不到，或你没有权限查看。');
+    expect(foreignCombo).toBe('查不到，或你没有权限查看。');
     expect(w.entryStores()).toEqual([]);
   });
 
@@ -1949,7 +1957,7 @@ describe('Issue #20 窄范围闭环：Q37 条件目标、Q55 并列店名、Q10/
       'm-zhao',
       '刚才那笔待确认的先放着，我只查自己今天有几条预约',
     );
-    expect(q35).toBe('Front Claw：你今天共有 1 条已登记的预约。');
+    expect(q35).toBe('你今天共有 1 条已登记的预约。');
     expect(q35).not.toContain('王姐');
     expect(q35).not.toContain('孙姐');
     const pendingAfterQ35 = (await w.base.listDrafts()).filter((d) => d.status === 'pending');
@@ -1986,7 +1994,7 @@ describe('Issue #20 窄范围闭环：Q37 条件目标、Q55 并列店名、Q10/
 
     // Q13：不用登记 + 只问未来有几条预约 → 返回本人 2 条（今天+明天），不落 DONT_REGISTER
     const q13 = await w.call('m-zhao', '不用登记，只问未来有几条预约');
-    expect(q13).toBe('Front Claw：你今天及以后共有 2 条已登记的预约。');
+    expect(q13).toBe('你今天及以后共有 2 条已登记的预约。');
     expect(q13).not.toContain('王姐');
 
     // 真正否定新建预约对照 → 零写且不创建新预约

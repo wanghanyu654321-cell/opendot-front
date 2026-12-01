@@ -142,7 +142,9 @@ describe('Issue #5 D175 穿插软对话后的确认歧义门禁', () => {
         expect(reply).toContain(D175_INTERLEAVED_GUIDANCE);
         expect(reply).toContain('郗姨');
         expect(reply).toContain('680');
-        expect(reply).toContain(draft.draftId);
+        expect(reply).not.toContain(draft.draftId);
+    expect(reply).not.toMatch(/[0-9a-f]{64}/i);
+    expect(reply).not.toContain('Front Claw');
         expect(reply).not.toContain('已入账');
         expect(reply).not.toContain('还在等你回「对」确认');
         expect(await w.base.listEntries()).toHaveLength(before);

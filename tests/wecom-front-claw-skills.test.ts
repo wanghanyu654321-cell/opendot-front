@@ -509,8 +509,17 @@ describe('WeCom Front Claw bundled training knowledge', () => {
       expect(
         result.matchedSections.some((match) => match.heading.includes(heading)),
       ).toBe(true);
-      expect(result.formattedContext).toContain(expected[0].fileName);
-      expect(result.formattedContext).toContain(expected[0].id);
+      // Closes #22: 原始文件名、sha256 与行号仅留服务端 matchedSections 审计，严禁进入注入模型的 formattedContext
+      expect(result.formattedContext).not.toContain(expected[0].fileName);
+      expect(result.formattedContext).not.toContain(expected[0].id);
+      expect(result.formattedContext).not.toMatch(/\.md\b/i);
+      expect(result.formattedContext).not.toMatch(/\bL\d+-\d+\b/);
+      expect(result.formattedContext).not.toMatch(/[0-9a-f]{64}/i);
+      expect(result.formattedContext).not.toContain('爱美云');
+      expect(result.formattedContext).not.toContain('明正言顺');
+      expect(result.formattedContext).not.toContain('博越医疗');
+      expect(result.formattedContext).not.toContain('张家界skin美肌');
+      expect(result.formattedContext).toContain('课程主题 ');
       expect(result.formattedContext).toContain(query.split(' ').at(-1));
       expect(result.formattedContext).not.toContain(accountId);
       expect(result.formattedContext).not.toContain(workspaceJid);
@@ -586,6 +595,66 @@ describe('WeCom Front Claw bundled training knowledge', () => {
     );
     expect(() => buildWeComTrainingKnowledgeContext({ query: '家访' })).toThrow(
       'training_source_changed',
+    );
+  });
+
+  test('Closes #22: hides all .md filenames, line numbers, sha256, and external org names from formattedContext and training/manager_ops prompts', () => {
+    const { documents } = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+    expect(documents).toHaveLength(11);
+    for (const doc of documents) {
+      expect(typeof doc.publicCourseTitle).toBe('string');
+      expect(doc.publicCourseTitle.trim().length).toBeGreaterThan(0);
+      expect(doc.publicCourseTitle).not.toMatch(/\.md\b/i);
+      expect(doc.publicCourseTitle).not.toContain('博越医疗');
+      expect(doc.publicCourseTitle).not.toContain('爱美云');
+      expect(doc.publicCourseTitle).not.toContain('明正言顺');
+    }
+
+    for (const query of ['落地会 利润', '家访 学员', '知识库 作战地图', '大单客户']) {
+      const result = buildWeComTrainingKnowledgeContext({ query });
+      expect(result.status).toBe('matched');
+      expect(result.matchedSections.length).toBeGreaterThan(0);
+      expect(result.formattedContext).not.toMatch(/\.md\b/i);
+      expect(result.formattedContext).not.toMatch(/\bL\d+-\d+\b/);
+      expect(result.formattedContext).not.toMatch(/[0-9a-f]{64}/i);
+      expect(result.formattedContext).not.toContain('博越医疗');
+      expect(result.formattedContext).not.toContain('爱美云');
+      expect(result.formattedContext).not.toContain('明正言顺');
+      expect(result.formattedContext).not.toContain('张家界skin美肌');
+      expect(result.formattedContext).not.toContain('来源文件 ');
+    }
+
+    const trainingSkill = fs.readFileSync(
+      path.join(
+        getBundledFrontClawSkillsRoot(),
+        'beauty-training-coach',
+        'SKILL.md',
+      ),
+      'utf8',
+    );
+    expect(trainingSkill).not.toContain('给出来源文件、标题及行号');
+    expect(trainingSkill).toContain('严禁在对外回复中输出任何');
+
+    const managerSkill = fs.readFileSync(
+      path.join(
+        getBundledFrontClawSkillsRoot(),
+        'beauty-manager-daily',
+        'SKILL.md',
+      ),
+      'utf8',
+    );
+    expect(managerSkill).toContain('本轮宿主注入');
+    expect(managerSkill).toContain('严禁拿历史聊天记录中的旧数字覆盖');
+
+    const runtimeSource = fs.readFileSync(
+      path.join(process.cwd(), 'src', 'wecom-front-claw-runtime.ts'),
+      'utf8',
+    );
+    expect(runtimeSource).toContain(
+      '严禁在回复中输出任何 .md 原始文件名、行号（如 L97-106）',
+    );
+    expect(runtimeSource).toContain(
+      '一律以本轮宿主注入的实时只读快照为唯一事实源',
     );
   });
 });

@@ -151,8 +151,8 @@ export function newCustomerAskKey(personId: string, sessionId: string): string {
 
 /** 只这一句，不附可确认草稿（D139 修订）。 */
 export function newCustomerAskReply(names: readonly string[]): string {
-  if (names.length === 1) return `Front Claw：是新客户「${names[0]}」吗？`;
-  return `Front Claw：是新客户${names.map(n => `「${n}」`).join('、')}吗？`;
+  if (names.length === 1) return `是新客户「${names[0]}」吗？`;
+  return `是新客户${names.map(n => `「${n}」`).join('、')}吗？`;
 }
 
 /** D172：肯定追问只出草稿，入账仍要再回一次「对」。 */
@@ -167,7 +167,7 @@ export function notCustomerNameAskReply(names: readonly string[]): string {
 }
 
 /** D153：非名字的通用追问，不出现「是新客户吗」，不带可确认草稿。 */
-export const NOT_A_CUSTOMER_NAME_ASK = 'Front Claw：这句话不像在报客户名，请把要报的客户和金额单独再发一行。没有写入任何账目。';
+export const NOT_A_CUSTOMER_NAME_ASK = '这句话不像在报客户名，请把要报的客户和金额单独再发一行。没有写入任何账目。';
 
 /** 门①单独报数：新客户首报追问（是新客户「X」吗？且无草稿）。 */
 export function isNewCustomerFirstAskReply(reply: string): boolean {

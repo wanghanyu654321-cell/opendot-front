@@ -12,7 +12,7 @@ import { createWecomBotHandler } from '../../src/role-eval/wecom-bot-unified-han
 type World = Awaited<ReturnType<typeof worldM05>>;
 const key = newCustomerAskKey('p-zhao', 'session-m-zhao');
 const name = '郗蘅';
-const ask = `Front Claw：是新客户「${name}」吗？`;
+const ask = `是新客户「${name}」吗？`;
 const reminder = `上一条「${name}」没有记，需要的话请重新报。`;
 const counts = async (w: World) => ({ drafts: (await w.base.listDrafts()).length, entries: (await w.base.listEntries()).length });
 async function delta(w: World, before: Awaited<ReturnType<typeof counts>>, drafts: number, entries: number) {
@@ -41,7 +41,7 @@ describe('R19 D172 待答新客户追问状态矩阵', () => {
   });
   for (const answer of ['不是', '取消']) it(`答 ${answer} 撤销追问，零草稿零入账`, async () => {
     const w = await worldM05(); const before = await start(w);
-    expect(await w.call('m-zhao', answer)).toBe('Front Claw：好的，这条没有记。');
+    expect(await w.call('m-zhao', answer)).toBe('好的，这条没有记。');
     await delta(w, before, 0, 0);
     expect(await w.base.getConfig(key)).toBe('');
   });
@@ -98,7 +98,7 @@ describe('R19 D172 待答新客户追问状态矩阵', () => {
     at = Date.parse(saved.expiresAt);
     const reply = await w.call('m-zhao', answer);
     expect(reply).not.toContain('还没入账');
-    expect(reply).not.toBe('Front Claw：没有写入。');
+    expect(reply).not.toBe('没有写入。');
     expect(reply).toMatch(/请|重新/);
     await delta(w, before, 0, 0);
     expect(await w.base.getConfig(key)).toBe('');
@@ -154,7 +154,7 @@ describe('R19 D172 待答新客户追问状态矩阵', () => {
     const w = await worldM05(); const before = await start(w);
     const saved = await w.base.getConfig(key);
     const reply = await w.call('m-zhao', '嗯');
-    expect(reply).not.toBe('Front Claw：没有写入。');
+    expect(reply).not.toBe('没有写入。');
     expect(reply).toMatch(/请|重新/);
     await delta(w, before, 0, 0);
     // D175：无关答复不消费原追问。
@@ -229,7 +229,7 @@ describe('R19 D173 结构优先级', () => {
   for (const customer of ['郗蘅', '查蘅', '单蘅', '欧阳蘅', '阿蘅']) {
     for (const text of [`${customer}：1437`, `${customer}：1437（小赵）`, `【11月12日】${customer}：1437（小赵）`, `报数：${customer}：1437（小赵）`]) it(`D170 形态问新客户 ${text}`, async () => {
       const w = await worldM05(); const before = await counts(w);
-      expect(await w.call('m-zhao', text)).toBe(`Front Claw：是新客户「${customer}」吗？`);
+      expect(await w.call('m-zhao', text)).toBe(`是新客户「${customer}」吗？`);
       await delta(w, before, 0, 0);
       expect(JSON.parse((await w.base.getConfig(key))!).names).toEqual([customer]);
     });

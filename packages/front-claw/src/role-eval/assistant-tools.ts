@@ -5,7 +5,6 @@ import {
   QIXUN_CONFIG_KEY, qixunWindow, scoreDay, scoreMonth, scoreXun, xunPeriod, type PeriodScore,
 } from './metrics.js';
 import { formatAmount, formatDay, formatScore } from './reply.js';
-import { FRONT_CLAW } from './assistant-skills.js';
 import { consultantEntries, isConsultantType, sumConsultantCents } from './perf-rules.js';
 
 export interface ToolDeps {
@@ -28,9 +27,9 @@ export type ToolOk<T> = { ok: true; reply: string; data: T };
 export type ToolNo = { ok: false; reply: string };
 export type ToolResult<T> = ToolOk<T> | ToolNo;
 
-const MANAGER_ONLY = `${FRONT_CLAW}：这个只有店长能看。`;
-const OWNER_ONLY = `${FRONT_CLAW}：这个只有老板能看。`;
-const UNBOUND = `${FRONT_CLAW}：还没绑定你的身份，我先不办。请让管理员绑定后再发。`;
+const MANAGER_ONLY = '这个只有店长能看。';
+const OWNER_ONLY = '这个只有老板能看。';
+const UNBOUND = '还没绑定你的身份，我先不办。请让管理员绑定后再发。';
 
 export function distinctStores(people: readonly Person[]): { storeId: string; storeName: string }[] {
   const names = new Map<string, string>();
@@ -52,7 +51,6 @@ function sumBetween(entries: readonly LedgerEntry[], storeId: string, start: str
 
 export function formatProgress(data: ProgressData): string {
   const lines = [
-    FRONT_CLAW,
     formatScore('今天', '日完成率', data.today),
     formatScore('本旬', '旬完成率', data.xun),
     formatScore('本月', '月完成率', data.month),
@@ -120,7 +118,7 @@ export function createAssistantTools(deps: ToolDeps) {
       const entries = await deps.store.listEntries({ storeId: person.storeId, businessDay, status: 'confirmed' });
       const reported = new Set(entries.map(entry => entry.ownerPersonId));
       const names = people.filter(row => !reported.has(row.personId)).map(row => row.displayName).sort((left, right) => left.localeCompare(right, 'zh'));
-      const reply = names.length ? `${FRONT_CLAW} 今天还没报：\n${names.join('\n')}` : `${FRONT_CLAW}：今天都报过了。`;
+      const reply = names.length ? `今天还没报：\n${names.join('\n')}` : '今天都报过了。';
       return { ok: true, reply, data: { names } };
     },
     async storesRanking(accountId: string): Promise<ToolResult<{ stores: RankStore[] }>> {
@@ -139,7 +137,7 @@ export function createAssistantTools(deps: ToolDeps) {
         if (left.score.status !== right.score.status) return left.score.status === '进行中' ? -1 : 1;
         return (right.score.paceRate ?? -1) - (left.score.paceRate ?? -1);
       });
-      const lines = [`${FRONT_CLAW} 门店排名`];
+      const lines = ['门店排名'];
       stores.forEach((store, index) => lines.push(formatScore(`${index + 1}. ${store.storeName}`, '月完成率', store.score)));
       return { ok: true, reply: lines.join('\n'), data: { stores } };
     },
@@ -155,7 +153,7 @@ export function createAssistantTools(deps: ToolDeps) {
       const grouped = new Map<string, number>();
       for (const entry of todayEntries) grouped.set(entry.ownerName, (grouped.get(entry.ownerName) ?? 0) + entry.amount);
       const lines = [
-        `${FRONT_CLAW}${snapshot ? ' 快照' : ''} ${person.storeName}`,
+        `${snapshot ? '快照 ' : ''}${person.storeName}`,
         formatScore('今天', '日完成率', scoreDay(sumBetween(entries, person.storeId, businessDay, businessDay), monthTarget, businessDay)),
       ];
       for (const [name, amount] of [...grouped.entries()].sort((left, right) => left[0].localeCompare(right[0], 'zh'))) lines.push(`${name} ${formatAmount(amount)}`);
@@ -168,7 +166,7 @@ export function createAssistantTools(deps: ToolDeps) {
       const blocked = requireTier(person, ['manager', 'owner']);
       if (blocked) return blocked;
       if (!Number.isSafeInteger(input.amount) || input.amount < 0 || !/^\d{4}-\d{2}$/.test(input.periodMonth) || !input.personName.trim()) {
-        return { ok: false, reply: `${FRONT_CLAW}：目标没说清，请说员工和金额。我不会猜。` };
+        return { ok: false, reply: '目标没说清，请说员工和金额。我不会猜。' };
       }
       const people = await deps.store.listPeople();
       const aliases = await deps.store.listAliases();
@@ -179,10 +177,10 @@ export function createAssistantTools(deps: ToolDeps) {
         if (found) matches.push(found);
       }
       if (matches.length !== 1) {
-        return { ok: false, reply: matches.length ? `${FRONT_CLAW}：这个名字对上不止一位，请说全名。我不会猜。` : `${FRONT_CLAW}：没有这个人，请说全名。我不会猜。` };
+        return { ok: false, reply: matches.length ? '这个名字对上不止一位，请说全名。我不会猜。' : '没有这个人，请说全名。我不会猜。' };
       }
       const targetPerson = matches[0]!;
-      if (person.tier === 'manager' && targetPerson.storeId !== person.storeId) return { ok: false, reply: `${FRONT_CLAW}：不能改其他门店的目标。` };
+      if (person.tier === 'manager' && targetPerson.storeId !== person.storeId) return { ok: false, reply: '不能改其他门店的目标。' };
       await deps.store.saveTarget({
         storeId: targetPerson.storeId,
         personId: targetPerson.personId,
@@ -193,7 +191,7 @@ export function createAssistantTools(deps: ToolDeps) {
       });
       return {
         ok: true,
-        reply: `${FRONT_CLAW}：已把${targetPerson.displayName} ${input.periodMonth} 目标记为 ${input.amount}。`,
+        reply: `已把${targetPerson.displayName} ${input.periodMonth} 目标记为 ${input.amount}。`,
         data: { personName: targetPerson.displayName, amount: input.amount, periodMonth: input.periodMonth },
       };
     },

@@ -102,7 +102,7 @@ it('真实PG先后：撤权事务先持策略行 FOR UPDATE，确认因 NOWAIT �
   try {
     await admin.query('BEGIN');
     await admin.query(`SELECT * FROM front_claw_perf.performance_config WHERE key=$1 FOR UPDATE`, [ACCESS_POLICY_KEY]);
-    expect(await w.call('m-zhao', '对')).toBe('Front Claw：本次提交因争用已回滚，请查原操作结果；不要另报一笔。');
+    expect(await w.call('m-zhao', '对')).toBe('本次提交因争用已回滚，请发「入账结果」查询；不要另报一笔。');
     expect(await appts(url)).toBe(0); expect(await reminders(url)).toBe(0);
     expect((await db.store.listDrafts({ kind: 'appointment' }))[0]!.status).toBe('confirming');
     await admin.query(`UPDATE front_claw_perf.performance_config SET value=$1 WHERE key=$2`, [JSON.stringify(zhaoWith(2, 'revoked')), ACCESS_POLICY_KEY]);
@@ -125,7 +125,7 @@ it('真实PG先后：撤权事务先持策略行 FOR UPDATE 并停用指定店�
   try {
     await admin.query('BEGIN');
     await admin.query(`SELECT * FROM front_claw_perf.performance_config WHERE key=$1 FOR UPDATE`, [ACCESS_POLICY_KEY]);
-    expect(await w.call('m-zhao', '对', 'mgr-lock')).toBe('Front Claw：本次提交因争用已回滚，请查原操作结果；不要另报一笔。');
+    expect(await w.call('m-zhao', '对', 'mgr-lock')).toBe('本次提交因争用已回滚，请发「入账结果」查询；不要另报一笔。');
     expect(await appts(url)).toBe(0); expect(await reminders(url)).toBe(0);
     await admin.query(`UPDATE front_claw_perf.performance_config SET value=$1 WHERE key=$2`, [JSON.stringify(managerWith(2, 'suspended')), ACCESS_POLICY_KEY]);
     await admin.query('COMMIT');
@@ -158,7 +158,7 @@ it('真实PG竞态：确认与撤权（登记人）在两个独立连接池上�
     ]);
     if (reply.includes('预约已登记')) { tally.registered++; expect(await appts(url)).toBe(before.a + 1); expect(await reminders(url)).toBe(before.n + 1); }
     else {
-      tally.denied++; expect([ACCESS_DENIED, 'Front Claw：本次提交因争用已回滚，请查原操作结果；不要另报一笔。']).toContain(reply);
+      tally.denied++; expect([ACCESS_DENIED, '本次提交因争用已回滚，请发「入账结果」查询；不要另报一笔。']).toContain(reply);
       expect(await appts(url)).toBe(before.a); expect(await reminders(url)).toBe(before.n);
       expect((await db.store.listDrafts({ kind: 'appointment' })).filter(d => d.status === 'pending' || d.status === 'confirming')).toHaveLength(1);
       await set('active'); expect(await w.call('m-zhao', '取消')).toContain('已取消');

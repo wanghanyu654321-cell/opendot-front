@@ -104,7 +104,7 @@ describe('Issue #9 报数备注', () => {
     const { base, say } = await setup();
     const before = await base.listEntries();
     expect(await say('郗姨：2867（小赵）先记着')).toBe(
-      'Front Claw：行尾备注「先记着」需要确认后再记（请去掉该备注直接重发「客户 金额」，单回「确认」不会入账）。没有写入任何账目。',
+      '行尾备注「先记着」需要确认后再记（请去掉该备注直接重发「客户 金额」，单回「确认」不会入账）。没有写入任何账目。',
     );
     await say('确认');
     expect(await base.listDrafts({ status: 'pending' })).toEqual([]);

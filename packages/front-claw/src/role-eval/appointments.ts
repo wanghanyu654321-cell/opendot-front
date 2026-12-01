@@ -66,7 +66,7 @@ export type AppointmentParse =
 /** D129：无时间无项目的「今天+称呼+来店」陈述，先问要不要记成今天的预约。 */
 export function askConfirmTodayReply(customer: string): string {
   const who = customer.trim() || '这位客人';
-  return `Front Claw：要记成${who}今天的预约吗？大概几点？没有写入任何账目。`;
+  return `要记成${who}今天的预约吗？大概几点？没有写入任何账目。`;
 }
 
 export const UNNAMED_CUSTOMER = '未留名';
@@ -326,7 +326,7 @@ export function designatedRecipient(raw: string | null, storeId: string): string
 /** 提醒正文（仅提醒，无需回复）。 */
 export function reminderBody(input: { storeName: string; employeeName: string; item: { date: string; time: string; customer: string; note: string }; appointmentId: string }): string {
   return [
-    `Front Claw 预约提醒（仅提醒，无需回复）`,
+    '预约提醒（仅提醒，无需回复）',
     `${input.storeName}｜${describeWhen(input.item)}`,
     `顾客：${input.item.customer}${input.item.customer === UNNAMED_CUSTOMER ? '（顾客未留名，请留意）' : ''}${input.item.note ? `｜项目：${input.item.note}` : ''}`,
     `登记人：${input.employeeName}｜预约号 ${shortAppointmentNo(input.appointmentId)}`,

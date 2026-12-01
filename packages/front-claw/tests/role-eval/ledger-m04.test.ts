@@ -7,9 +7,9 @@ import { MemoryPerformanceStore, type PerformanceStore } from '../../src/role-ev
 import { NOW, entry } from './access-fixture-m03.js';
 import { membersM04, peopleM04, policyM04, worldM04 } from './ledger-fixture-m04.js';
 
-const NOT_FOUND = 'Front Claw：查不到，或你没有权限查看。';
-const CONFLICT = 'Front Claw：对象在你确认前已被改动（可能别人刚改过或刚入账），这次没有写入，请重新发起。';
-const NO_DRAFT = 'Front Claw：没有待确认的本人草稿，请先发送报数清单。';
+const NOT_FOUND = '查不到，或你没有权限查看。';
+const CONFLICT = '对象在你确认前已被改动（可能别人刚改过或刚入账），这次没有写入，请重新发起。';
+const NO_DRAFT = '当前没有待确认的草稿，请先发报单内容或预约信息。';
 const at = NOW.toISOString();
 type W = Awaited<ReturnType<typeof worldM04>>;
 const newEntries = async (w: W) => (await w.base.listEntries()).filter(row => !row.entryId.startsWith('e-'));

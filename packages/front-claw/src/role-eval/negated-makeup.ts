@@ -69,7 +69,7 @@ export function customerNameLooksContaminated(raw: string): boolean {
   return CUSTOMER_NAME_CONTAMINATION.test(name);
 }
 
-export const LEFTOVER_FRAGMENT_ASK = 'Front Claw：没看清这句话要办哪一件，请把客户和金额再说一次。没有写入任何账目。';
+export const LEFTOVER_FRAGMENT_ASK = '没看清这句话要办哪一件，请把客户和金额再说一次。没有写入任何账目。';
 
 /** 行里像报单，但客户位带残片（后补许姨、那个许姨）：先问，不出草稿。 */
 export function looksLikeContaminatedReportLine(text: string): boolean {

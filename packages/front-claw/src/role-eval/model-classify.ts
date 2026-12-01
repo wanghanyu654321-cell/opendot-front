@@ -204,8 +204,7 @@ export type ModelChainAccept = {
 
 export type ModelChainResult = ModelChainRefusal | ModelChainAccept;
 
-const F = 'Front Claw';
-const UNSURE = `${F}：没太明白要办哪件事，请再说一次。没有写入任何账目。`;
+const UNSURE = '没太明白要办哪件事，请再说一次。没有写入任何账目。';
 
 /**
  * 校验链：schema 已通过的分类 → 拿不准则追问；金额槽位与源句过金额校验；

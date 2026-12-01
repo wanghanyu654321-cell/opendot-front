@@ -64,7 +64,7 @@ export function guardPasses(guard: CommitGuard, snapshot: GateSnapshot): boolean
 export function settledReportDraft(draft: Draft, entries: readonly LedgerEntry[]): Draft {
   if (draft.payload.type !== 'report' || !draft.payload.employeeContext) return draft;
   return { ...draft, payload: { ...draft.payload, employeeContext: { ...draft.payload.employeeContext,
-    finalReply: `Front Claw：已入账 ${entries.length} 笔，共 ${formatYuan(entries.reduce((sum, row) => sum + row.amount, 0))}元。操作号 ${draft.draftId}。`,
+    finalReply: `已入账 ${entries.length} 笔，共 ${formatYuan(entries.reduce((sum, row) => sum + row.amount, 0))}元。`,
   } } };
 }
 

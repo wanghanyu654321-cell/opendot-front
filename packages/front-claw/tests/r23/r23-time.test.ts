@@ -13,7 +13,7 @@ it('R23 D183 两个入口时钟相差三十一秒：普通草稿可确认，并�
   await a.handleMessage(input('郗姨：5743（小郗）', 'seq-draft'));
   const replies = (await Promise.all([a.handleMessage(input('对', 'seq-a')), b.handleMessage(input('对', 'seq-b'))])).map(r => r.replies.join('\n'));
   expect(replies.filter(r => r.includes('已入账'))).toHaveLength(1);
-  expect(replies.filter(r => r === 'Front Claw：这笔已经入账了，不用重复确认。')).toHaveLength(1);
+  expect(replies.filter(r => r === '这笔已经入账了，不用重复确认。')).toHaveLength(1);
   expect(await store.listEntries()).toHaveLength(1);
 });
 

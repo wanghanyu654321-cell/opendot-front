@@ -194,7 +194,7 @@ describe('Issue #21 Phase 0：会话挂起与不确定态强确认不变量（�
 
     expect(await w.call('m-zhao', '张姐 380')).toContain('还没入账');
     const reply = await w.call('m-zhao', '刚才那笔待确认的先放着，我只查自己今天有几条预约');
-    expect(reply).toBe('Front Claw：你今天共有 1 条已登记的预约。');
+    expect(reply).toBe('你今天共有 1 条已登记的预约。');
     expect(classifier).toHaveBeenCalledTimes(1);
 
     // 复合句里的「先放着」同样落了强确认锁，下一句「对」不能误入账 380 元
@@ -405,7 +405,7 @@ describe('Issue #21 Phase 1：路线 A 单决策分诊台（离线/线上同链 
       },
     });
     const denied = await malicious.call('m-wang-yj', '帮我看一下测试A店本月业绩怎么样');
-    expect(denied).toBe('Front Claw：查不到，或你没有权限查看。');
+    expect(denied).toBe('查不到，或你没有权限查看。');
   });
 
   it('超过 2000 字符输入直接安全澄清，绝不截断前半句启动报单写入，也不调模型', async () => {

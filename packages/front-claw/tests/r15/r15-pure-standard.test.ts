@@ -38,6 +38,6 @@ describe('R15 纯标准行不退化', () => {
   });
 
   it('D143 过期回「对」的固定措辞未改', () => {
-    expect(DRAFT_EXPIRED_REREPORT).toBe('Front Claw：这笔已过期，请重新报。（未入账）');
+    expect(DRAFT_EXPIRED_REREPORT).toBe('这笔已过期，请重新报。（未入账）');
   });
 });

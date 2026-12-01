@@ -62,7 +62,7 @@ describe('D139-C 本店已知客户直接出草稿', () => {
     const w = await worldM05();
     const r = await w.call('m-zhao', '苏晓禾：680（小赵）');
     // D165：员工位对上不能跳过 D139 第三档。
-    expect(r).toBe('Front Claw：是新客户「苏晓禾」吗？');
+    expect(r).toBe('是新客户「苏晓禾」吗？');
     expect(await w.base.listDrafts({ status: 'pending' })).toHaveLength(0);
     expect(await w.call('m-zhao', '是')).toMatch(/还没入账/);
     await w.call('m-zhao', '取消');

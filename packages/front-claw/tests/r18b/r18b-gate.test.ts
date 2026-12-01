@@ -33,7 +33,7 @@ describe('R18b 1/5：D165 客户三档与 D163 括号、空白', () => {
   }
   it('括号未知名字只点名问；回是再过闸，确认入账后才进名单', async () => {
     const w = await worldM05();
-    expect(await noDraft(w, '郗茵：937（赵赵）')).toBe('Front Claw：是新客户「郗茵」吗？');
+    expect(await noDraft(w, '郗茵：937（赵赵）')).toBe('是新客户「郗茵」吗？');
     expect(await w.call('m-zhao', '是')).toContain('还没入账');
     expect((await collectKnownCustomerNames(w.base, 's-b')).has('郗茵')).toBe(false);
     expect(await w.call('m-zhao', '对')).toContain('已入账');
@@ -87,7 +87,7 @@ describe('R18b 3：D161 分号逐段、整条原子草稿', () => {
   it('未知客户段先问，全清单回是后才出草稿', async () => {
     const w = await worldM05();
     const reply = await noDraft(w, '郗姨：937（小赵）；逯澄：1203（小赵）');
-    expect(reply).toBe('Front Claw：是新客户「逯澄」吗？');
+    expect(reply).toBe('是新客户「逯澄」吗？');
     expect(await w.call('m-zhao', '是')).toContain('还没入账');
     const draft = (await w.base.listDrafts({ status: 'pending' }))[0]!;
     expect(draft.payload.type === 'report' && draft.payload.added.map(e => e.customer)).toEqual(['郗姨', '逯澄']);
@@ -186,7 +186,7 @@ describe('R18b 组合与拒绝边界补充', () => {
       const owner = (await w.base.listPeople()).find(p => p.memberId === (kind === 'other-store' ? 'm-lin' : 'm-zhao'))!;
       const [entry] = await seedHistoricalCustomers(w.base, { storeId: owner.storeId, owner, names: ['郗茵'], amountCents: 19317 });
       if (kind === 'voided') await w.base.reviseEntry(entry!.entryId, { status: 'voided' }, { editorPersonId: owner.personId, revisionId: 'r18b-void', reason: '合成作废测试', createdAt: '2026-11-12T01:00:00Z' });
-      expect(await noDraft(w, '郗茵：937（小赵）')).toBe('Front Claw：是新客户「郗茵」吗？');
+      expect(await noDraft(w, '郗茵：937（小赵）')).toBe('是新客户「郗茵」吗？');
     }
   });
   it('D161/D159：分号段员工姓加店长唯一匹配仍能入账', async () => {

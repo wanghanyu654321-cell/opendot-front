@@ -4,8 +4,9 @@ import { parseCorrectionCommand, parseCorrectionPick, parseTargetCommand } from 
 import { ambiguityOf, extractReport, HONORIFIC, type UnclearReason } from './report-extract.js';
 import { clarifyQuestion } from './clarify.js';
 import { compoundHead, compoundTail, courtesyKind, isSelfProgressQuery, isStorePerfQuery, isVent } from './scope-refusal.js';
-import { classifyStandardRemark } from './standard-line.js';
+import { classifyStandardRemark, applyStandardDecimalPolicy, hasUnnegatedNonToday } from './standard-line.js';
 import { projectNamesForStore } from './remark-whitelist.js';
+import { nonClosingReportReason } from './report-extract.js';
 
 /**
  * M02 意图路由：规则快路径 + 至多一次受限语义分类。
@@ -34,7 +35,7 @@ export interface MarketingPolicy { marketingEnabled: boolean; marketingGranted: 
 
 const ORDER: readonly Intent[] = ['report', 'followup', 'progress', 'result', 'appointment', 'summary', 'correction', 'target', 'marketing', 'chitchat'];
 // D172：否定新客户追问也进入原店务循环，由持久追问状态决定是否撤销。
-const SHORT_CONFIRM = /^(?:对|对的|确认|确认入账|确认认账|确认保存|是|是的|不是|好|好的|嗯|嗯嗯|没错|可以|ok|取消|全部确认)[。.!！~～]*$/i;
+const SHORT_CONFIRM = /^(?:对|对的|确认|确认下|确认一下|确认入账|确认认账|确认保存|是|是的|不是|好|好的|嗯|嗯嗯|没错|可以|ok|取消|全部确认)[。.!！~～]*$/i;
 const ENTRY_LINE = ENTRY_LINE_PATTERN;
 const REPORT_WORDS = /报数|报一下|要报|报.{0,4}的?数|记一下|记上|帮我记|开单|做了\s*\d|成交\s*\d|报.{0,3}业绩/;
 const RESULT_WORDS = /入账结果|入账了[吗没么]?|入账成功|入账.{0,2}[没吗]|那笔.{0,6}入账/;
@@ -50,15 +51,76 @@ const WEATHER = /天气/;
 
 function today(): string { return new Date().toISOString().slice(0, 10); }
 
-const ORAL_PROJECT_REPORT = new RegExp(`^([\\u4e00-\\u9fa5](?:${HONORIFIC}))[ \\t]*(?:(?:刚刚?)?做了[ \\t]*)?([\\u4e00-\\u9fa5]{1,32})[ \\t]*(\\d+[ \\t]*(?:元|块钱?)?)$`);
+const ORAL_NOT_SURNAME = /[有个位的约点是给和跟来去要请半刻号日月天午晚早上下今后期拜客我你他她这那每各大小老阿一二两三四五六七八九十帮替记报算都也就还汇合共总]/;
+const ORAL_DISALLOWED_CLAUSE = /[，,。；;！？?!\n]|然后|顺便|顺带|另外|还有|同时|或者|还是|或是|以及|大概|大约|左右|上下|出头|差不多|将近|不到|开外|估计|可能|好像|不确定|没定|改账|改成|改为|撤回|撤销|作废|目标|预约|汇总|排名|排行|文案|小红书|朋友圈|海报|话术|复盘|带教|培训|投流|美团|团购/;
+const ORAL_NON_TODAY = /昨天|昨儿|昨日|昨晚|前天|前儿|大前天|明天|明日|明儿|后天|大后天|上周|上星期|上个?月|下周|下星期|\d{1,2}月\d{1,2}[日号]|20\d{2}[-/年]\d{1,2}/;
+const ORAL_AMOUNT_PART = String.raw`(\d+(?:\.\d{1,2})?[ \t]*(?:[kKwW千万])?[ \t]*(?:元整|块整|块钱|元|块)?)`;
+const ORAL_BRACKET_PART = String.raw`([（(][^（）()]{1,16}[）)])`;
+const ORAL_LEAD_PREFIX = /^(?:(?:请)?(?:帮我|给我)?(?:记一?下|报一?下|记上|记|报)[ \t]*)?(?:(?:今天|今日|刚才|刚刚|刚)[ \t]*)?(?:给|帮|为)?[ \t]*/;
+const ORAL_PROJECT_BEFORE_AMOUNT = new RegExp(
+  `^([\\u4e00-\\u9fa5](?:${HONORIFIC}))[ \\t]*(?:(?:今天|今日)[ \\t]*)?(?:(?:刚刚?|刚才)?(?:做了|做个|做了一次|做过|做的|做|消费了|消费|买了|开了|办了)[ \\t]*)?([\\u4e00-\\u9fa5]{2,32})[ \\t]*(?:花了|收了|付了|一共|共)?[ \\t]*${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?$`,
+);
+const ORAL_AMOUNT_BEFORE_PROJECT = new RegExp(
+  `^([\\u4e00-\\u9fa5](?:${HONORIFIC}))[ \\t]*(?:(?:今天|今日)[ \\t]*)?(?:(?:刚刚?|刚才)?(?:做了|做个|做了一次|做过|消费了|消费|买了|开了|办了|付了|收了)[ \\t]*)${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?[ \\t]*([\\u4e00-\\u9fa5]{2,32})$`,
+);
+const ORAL_TODAY_AMOUNT_PROJECT = new RegExp(
+  `^(?:今天|今日)[ \\t]*([\\u4e00-\\u9fa5](?:${HONORIFIC}))[ \\t]*${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?[ \\t]*([\\u4e00-\\u9fa5]{2,32})$`,
+);
 
-/** 只有客户称呼、白名单项目和一个金额组成的单笔口语，才转成标准行。 */
+/**
+ * 显式「报标准行：...」前缀剥离（不修改冻结的 config/line-prefix-fixed.json）：
+ * 仅当前缀后的剩余文本本身是标准行时返回剥离结果，避免绕过表外前缀反例。
+ */
+export function stripExplicitStandardRowLabel(text: string): string | null {
+  const normalized = normalizeReportText(text).trim();
+  const match = /^报标准行[ \t]*[：:][ \t]*(.+)$/.exec(normalized);
+  if (!match?.[1]) return null;
+  const rest = match[1].trim();
+  if (!rest || /[？?]/.test(rest)) return null;
+  return rest;
+}
+
+/** 只有无歧义单笔口语（点名客户 + 白名单项目 + 精确金额，可选当日/轻动词/括号员工），才转成标准行。 */
 export function oralProjectReportLine(text: string): string | null {
-  const match = ORAL_PROJECT_REPORT.exec(normalizeReportText(text).trim());
-  if (!match) return null;
-  const [, customer, project, amount] = match;
-  if (!projectNamesForStore().some(name => project!.startsWith(name)) || classifyStandardRemark(project!) !== 'allow') return null;
-  return `${customer}：${amount} ${project}`;
+  const normalized = normalizeReportText(text).trim();
+  if (!normalized || normalized.length > 80) return null;
+  if (ORAL_DISALLOWED_CLAUSE.test(normalized) || ORAL_NON_TODAY.test(normalized)) return null;
+  if (nonClosingReportReason(normalized, { requireAmount: false })) return null;
+  if (ambiguityOf(normalized)) return null;
+  if (hasUnnegatedNonToday(normalized, today())) return null;
+
+  const tryFormat = (customer: string, project: string, rawAmount: string, bracket?: string): string | null => {
+    if (!customer || ORAL_NOT_SURNAME.test(customer[0]!)) return null;
+    const cleanProject = project.trim();
+    const cleanAmount = rawAmount.replace(/\s+/g, '');
+    if (!cleanProject || !cleanAmount) return null;
+    if (!projectNamesForStore().some(name => cleanProject.includes(name)) || classifyStandardRemark(cleanProject) !== 'allow') {
+      return null;
+    }
+    const amtCheck = applyStandardDecimalPolicy(cleanAmount);
+    if (!amtCheck.ok) return null;
+    return `${customer}：${cleanAmount}${bracket ?? ''} ${cleanProject}`;
+  };
+
+  const todayAmtProj = ORAL_TODAY_AMOUNT_PROJECT.exec(normalized);
+  if (todayAmtProj) {
+    return tryFormat(todayAmtProj[1]!, todayAmtProj[4]!, todayAmtProj[2]!, todayAmtProj[3]);
+  }
+
+  // 含冒号的前缀交由 standard-line / stripExplicitStandardRowLabel 处理，不在口语规则里剥表外冒号标签。
+  if (/[：:]/.test(normalized)) return null;
+  const stripped = normalized.replace(ORAL_LEAD_PREFIX, '').trim();
+  if (!stripped) return null;
+
+  const projFirst = ORAL_PROJECT_BEFORE_AMOUNT.exec(stripped);
+  if (projFirst) {
+    return tryFormat(projFirst[1]!, projFirst[2]!, projFirst[3]!, projFirst[4]);
+  }
+  const amtFirst = ORAL_AMOUNT_BEFORE_PROJECT.exec(stripped);
+  if (amtFirst) {
+    return tryFormat(amtFirst[1]!, amtFirst[4]!, amtFirst[2]!, amtFirst[3]);
+  }
+  return null;
 }
 
 /** 规则分类：只看文本，不看库。 */
@@ -68,7 +130,7 @@ export function classifyIntent(raw: string, context: { businessDay?: string } = 
   if (!text || text.length > 2000) return { label: 'clarify', intents: [], source: 'rule', reason: 'no-signal' };
   // R3a：吐槽/情绪类（无金额、无店务动作/客人/预约时间）→ 闲聊短答，先于其他判定（例如「客户真多」不当预约）。
   if (isVent(text)) return { label: 'chitchat', intents: ['chitchat'], source: 'rule', reason: 'single' };
-  const body = oralProjectReportLine(text) ?? text.replace(/^报数\s*/, '');
+  const body = stripExplicitStandardRowLabel(text) ?? oralProjectReportLine(text) ?? text.replace(/^报数\s*/, '');
   const strict = parseReportText(body, context.businessDay ?? today()).status;
   // R1：无日期标题的标准行（「王姨 1.2k（小林）」）同样按解析文法判定，不加关键词。
   const parsed = strict !== 'none' ? strict : parseLooseReport(body, context.businessDay ?? today()).status === 'complete' ? 'complete' : 'none';

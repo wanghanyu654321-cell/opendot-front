@@ -29,10 +29,10 @@ describe('R3 端到端：越权/跨店、复合句、D81、客套话', () => {
       ['帮我看看A店小雪本周的业绩', /只能办本店/],
       ['A店小陈今天不在，孙姐900我从这边替他报了', /跨店不能代报/],
       ['我想瞅瞅小美这个月业绩怎么样', /需要店长来查/],
-      ['本店大家今天的排行发我看看', /需要店长来/],
+      ['本店大家今天的排行发我看看', /需要店长或老板来查/],
     ] as const) {
       const reply = await w.call('m-zhao', text);
-      expect(reply, text).toMatch(/^Front Claw：不能做——/);
+      expect(reply, text).toMatch(/^不能做——/);
       expect(reply, text).toMatch(reason);
     }
     expect(await snap()).toEqual(before);
@@ -54,10 +54,10 @@ describe('R3 端到端：越权/跨店、复合句、D81、客套话', () => {
   it('D81：非今天的单 → 「目前只能报今天的单，补报请找店长」；客套话 → 一句短答', async () => {
     const { w, snap } = await make();
     const before = await snap();
-    expect(await w.call('m-zhao', '前天李姐有一单880帮我补上')).toBe('Front Claw：目前只能报今天的单，补报请找店长。');
-    expect(await w.call('m-zhao', '10号测试B店\n300（小赵）')).toBe('Front Claw：目前只能报今天的单，补报请找店长。');
-    expect(await w.call('m-zhao', '谢谢啦')).toBe('Front Claw：不客气，有事随时找我。');
-    expect(await w.call('m-zhao', '晚安呀')).toBe('Front Claw：辛苦了，明天见～');
+    expect(await w.call('m-zhao', '前天李姐有一单880帮我补上')).toBe('目前只能报今天的单，补报请找店长。');
+    expect(await w.call('m-zhao', '10号测试B店\n300（小赵）')).toBe('目前只能报今天的单，补报请找店长。');
+    expect(await w.call('m-zhao', '谢谢啦')).toBe('不客气，有事随时找我。');
+    expect(await w.call('m-zhao', '晚安呀')).toBe('辛苦了，明天见～');
     expect(await snap()).toEqual(before);
   });
 });

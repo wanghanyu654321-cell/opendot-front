@@ -44,7 +44,7 @@ it('R1-PG-a1（M03-P0-2/3 先后）：被代报人行被另一事务锁住并停
     try {
       await admin.query('BEGIN');
       await admin.query(`SELECT * FROM front_claw_perf.performance_people WHERE person_id='p-zhao' FOR UPDATE`);
-      expect(await w.call('m-wang-yj', '对'), change).toBe('Front Claw：本次提交因争用已回滚，请查原操作结果；不要另报一笔。');
+      expect(await w.call('m-wang-yj', '对'), change).toBe('本次提交因争用已回滚，请发「入账结果」查询；不要另报一笔。');
       expect(await entriesOf(url, draftId), change).toBe(0);
       expect((await db.store.getDraft(draftId))!.status, change).toBe('confirming');
       await admin.query(change === 'deactivate' ? `UPDATE front_claw_perf.performance_people SET active=false WHERE person_id='p-zhao'`

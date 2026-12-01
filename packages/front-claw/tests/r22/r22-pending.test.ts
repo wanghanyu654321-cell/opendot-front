@@ -63,7 +63,7 @@ for (const ask of [false, true]) it(`R22 D181 过期${ask ? '追问' : '草稿'}
 });
 it('R22 D181 过期结果复用原结果句，再接 D176', async () => {
   const { call, expire } = await setup(); await call('郗姨：3917（小赵）'); await expire();
-  expect(await call('入账结果')).toBe('Front Claw：这张本人草稿已取消，没有入账。\n上一笔「郗姨 3917元」已过期，没有记，需要的话请重新报。');
+  expect(await call('入账结果')).toBe('这张本人草稿已取消，没有入账。\n上一笔「郗姨 3917元」已过期，没有记，需要的话请重新报。');
 });
 
 it('R22 D181-2 原消息没有金额时尾句只点名，有金额按 listed 取', async () => {

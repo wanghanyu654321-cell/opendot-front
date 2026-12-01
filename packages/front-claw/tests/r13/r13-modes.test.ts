@@ -59,7 +59,7 @@ describe('D140 三种模式端到端', () => {
     const w = await worldM05();
     await seedProductNamedCustomers(w.base);
     const r = await w.call('m-zhao', '苏晓禾：680');
-    expect(r).toBe('Front Claw：是新客户「苏晓禾」吗？');
+    expect(r).toBe('是新客户「苏晓禾」吗？');
     expect(r).not.toMatch(/还没入账/);
     const yes = await w.call('m-zhao', '是');
     expect(yes).toMatch(/还没入账/);
@@ -86,7 +86,7 @@ describe('D140 三种模式端到端', () => {
     setCustomerNamePolicyModeForTest('C');
     const w = await worldM05();
     const ask = await w.call('m-zhao', '苏晓禾：680');
-    expect(ask).toBe('Front Claw：是新客户「苏晓禾」吗？');
+    expect(ask).toBe('是新客户「苏晓禾」吗？');
     await w.call('m-zhao', '不是');
     const w2 = await worldM05();
     await seedProductNamedCustomers(w2.base);

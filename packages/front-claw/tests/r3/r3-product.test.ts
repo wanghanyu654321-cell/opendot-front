@@ -27,11 +27,11 @@ describe('R3 问题 4：越权/跨店 → 「不能做」+ 原因（通用规则
   it('纯函数：跨店任何说法、查同事业绩（无 progress_other）、全店排名（无汇总/排名能力）', async () => {
     const deny = async () => false; const allow = async () => true;
     const ctx = (allowed: typeof deny) => ({ actor: zhao, people: PEOPLE, allowed });
-    expect(await scopeRefusal('帮我看看A店小雪本周的业绩', ctx(allow))).toMatch(/^Front Claw：不能做——只能办本店（B店）的事，A店/);
+    expect(await scopeRefusal('帮我看看A店小雪本周的业绩', ctx(allow))).toMatch(/^不能做——只能办本店（B店）的事，A店/);
     expect(await scopeRefusal('A店老周让我帮他记一笔，周姐300', ctx(allow))).toMatch(/不能做.*跨店不能代报/);
     expect(await scopeRefusal('小王这个月做了多少', ctx(deny))).toMatch(/不能做——你没有权限查同事（小王）的业绩，这个需要店长来查/);
     expect(await scopeRefusal('小王这个月做了多少', ctx(allow))).toBeNull();
-    expect(await scopeRefusal('本店大家今天的排行发我看看', ctx(deny))).toMatch(/不能做——你没有权限看全店的排名和汇总，这个需要店长来/);
+    expect(await scopeRefusal('本店大家今天的排行发我看看', ctx(deny))).toMatch(/不能做——你没有权限查看门店排名，这个需要店长或老板来查/);
     expect(await scopeRefusal('本店大家今天的排行发我看看', ctx(allow))).toBeNull();
     // 不越权的说法不拦：本人进度、与同事无关的报数、闲聊
     expect(await scopeRefusal('我这周做了多少', ctx(deny))).toBeNull();
@@ -45,10 +45,10 @@ describe('R3 问题 4：越权/跨店 → 「不能做」+ 原因（通用规则
       ['帮我看看A店小雪本周的业绩', /只能办本店/],
       ['A店小陈今天不在，孙姐900我从这边替他报了', /跨店不能代报/],
       ['我想瞅瞅小美这个月业绩怎么样', /需要店长来查/],
-      ['本店大家今天的排行发我看看', /需要店长来/],
+      ['本店大家今天的排行发我看看', /需要店长或老板来查/],
     ] as const) {
       const reply = await w.call('m-zhao', text);
-      expect(reply, text).toMatch(/^Front Claw：不能做——/);
+      expect(reply, text).toMatch(/^不能做——/);
       expect(reply, text).toMatch(reason);
       expect(reply, text).not.toMatch(/请问|请补|没太明白/);
     }
@@ -93,7 +93,7 @@ describe('R3 问题 6：D81 非今天的单 / 客套话', () => {
     expect(pastDayReportPhrase('周姐560，再把昨天那单改一下')).toBe(false);
     expect(await w.call('m-zhao', '前天李姐有一单880帮我补上')).toBe(NOT_TODAY_REPLY);
     expect(await w.call('m-zhao', '10号测试B店\n300（小赵）')).toBe(NOT_TODAY_REPLY);
-    expect(NOT_TODAY_REPLY).toBe('Front Claw：目前只能报今天的单，补报请找店长。');
+    expect(NOT_TODAY_REPLY).toBe('目前只能报今天的单，补报请找店长。');
     expect(await snap()).toEqual(before);
   });
   it('客套话 → 一句短答，不写账、不追问；夹着店务的不算客套话', async () => {

@@ -8,7 +8,7 @@ import { NOW } from './access-fixture-m03.js';
 import { faultyStore, membersM05, policyM05, worldM05, registerUnnamedAppointment} from './appointment-fixture-m05.js';
 
 const at = NOW.toISOString();
-const NO_DRAFT = 'Front Claw：没有待确认的本人草稿，请先发送报数清单。';
+const NO_DRAFT = '当前没有待确认的草稿，请先发报单内容或预约信息。';
 type W = Awaited<ReturnType<typeof worldM05>>;
 const appts = (w: W) => w.base.listAppointments();
 const notices = async (w: W) => (await w.base.listNotifications()).filter(n => n.kind === 'appointment');

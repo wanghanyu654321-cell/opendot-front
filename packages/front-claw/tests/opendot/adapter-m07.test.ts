@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { startFrontClawOpenDotService, operationIdFor, isFrontClawOperation, parsePlatformCapabilities } from '../../src/opendot/adapter.js';
 import { CONSUMER_LEASE_KEY, createConsumerLease } from '../../src/opendot/consumer-lease.js';
 import { OPENDOT_GOAL_RUN_PREFIX } from '../../src/opendot/host-contract.js';
-import { ACCESS_DENIED } from '../../src/role-eval/employee-loop.js';
+import { ACCESS_CONFIG_ERROR, ACCESS_DENIED } from '../../src/role-eval/employee-loop.js';
 import { UNBOUND } from '../../src/role-eval/wecom-bot-unified-handler.js';
 import { ACCESS_POLICY_KEY, updateAccessPolicy } from '../../src/role-eval/access-policy.js';
 import { membersM05, policyM05 } from '../role-eval/appointment-fixture-m05.js';
@@ -159,7 +159,7 @@ describe('M07 授权取交集，适配器绕不过 M03 每步重判', () => {
     // R1：策略键受保护，setConfig 拒写；用锁内写模拟“行被写坏”。
     await t.world.store.updateConfigLocked(ACCESS_POLICY_KEY, [], () => ({ [ACCESS_POLICY_KEY]: 'not-json' }));
     await t.say('m-zhao', SHEET_ZHAO, 'b-1');
-    expect(t.last()).toBe(ACCESS_DENIED);
+    expect(t.last()).toBe(ACCESS_CONFIG_ERROR);
     await t.service.close();
   });
   it('静态：适配器源码不调用任何账本/草稿/通知写接口，也不 import OpenDot、Mem0、调度器', () => {

@@ -49,7 +49,7 @@ describe('R17 确认幂等（D151）', () => {
     expect(booked, replies.join('\n---\n')).toHaveLength(1);
     const other = replies.find(t => !t.includes('已入账'))!;
     // R18 / D160：输家只回这一句（「已经入账」不含「已入账」字串），不多记一笔。
-    expect(other).toBe('Front Claw：这笔已经入账了，不用重复确认。');
+    expect(other).toBe('这笔已经入账了，不用重复确认。');
     expect(other).not.toContain('已入账');
     expect(other).not.toContain('结果未知');
     const rows = (await w.base.listEntries({ status: 'confirmed' })).filter(r => r.customerName === '周老师' && r.amount === 68000);
@@ -59,7 +59,7 @@ describe('R17 确认幂等（D151）', () => {
 
   it('R18 / D160：重复确认回复恰为「这笔已经入账了，不用重复确认。」，不含「已入账」', () => {
     const text = ALREADY_SETTLED_REPLY('draft-abc');
-    expect(text).toBe('Front Claw：这笔已经入账了，不用重复确认。');
+    expect(text).toBe('这笔已经入账了，不用重复确认。');
     expect(text).toBe(ALREADY_CONFIRMED_TEXT);
     expect(text).not.toMatch(/已入账/);
   });

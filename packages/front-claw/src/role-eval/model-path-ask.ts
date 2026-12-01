@@ -9,7 +9,7 @@
 import { guardUtteranceAmounts } from './amount-guard.js';
 import { normalizeCustomerName } from './customer-conflict.js';
 
-export const GENERIC_MODEL_ASK = 'Front Claw：这句话里有一时说不清的说明，请把要报的客户和金额单独再发一行。没有写入任何账目。';
+export const GENERIC_MODEL_ASK = '这句话里有一时说不清的说明，请把要报的客户和金额单独再发一行。没有写入任何账目。';
 
 /** 把 amount-guard 已确定的分值写成元（整数不带小数）。不确定则 null。 */
 export function determinedAmountYuan(text: string): string | null {
@@ -61,7 +61,7 @@ export function formatMaybeReportAsk(
   const x = rosterNameInUtterance(text, confirmedNames);
   const y = determinedAmountYuan(text);
   if (x && y) {
-    return `Front Claw：是不是要报客户「${x}」${y} 元这一笔？请确认后再单独发标准行。没有写入任何账目。`;
+    return `是不是要报客户「${x}」${y} 元这一笔？请确认后再单独发标准行。没有写入任何账目。`;
   }
   return GENERIC_MODEL_ASK;
 }

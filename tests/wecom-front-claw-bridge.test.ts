@@ -368,7 +368,9 @@ describe('WeCom ⇄ Front Claw ⇄ OpenDot 前置三态桥接器', () => {
     expect(guardReply).toContain(D175_INTERLEAVED_GUIDANCE);
     expect(guardReply).toContain('王姐');
     expect(guardReply).toContain('560');
-    expect(guardReply).toContain(draftBefore!.draftId);
+    expect(guardReply).not.toContain(draftBefore!.draftId);
+    expect(guardReply).not.toMatch(/[0-9a-f]{64}/i);
+    expect(guardReply).not.toContain('Front Claw');
     expect(guardReply).not.toContain('已入账');
     expect((await fx.store.getOpenDraft('p-wang'))?.draftId).toBe(
       draftBefore?.draftId,
@@ -1322,7 +1324,7 @@ describe('Issue #11 企微按档位授权与软岗位路由', () => {
   const reviewDenied = {
     kind: 'failed',
     replies: [
-      'Front Claw：店长经营复盘仅对本店店长或老板开放，你当前没有这项权限。没有读取或写入任何账目。',
+      '店长经营复盘仅对本店店长或老板开放，你当前没有这项权限。没有读取或写入任何账目。',
     ],
   };
   const modelClassify = async () => ({

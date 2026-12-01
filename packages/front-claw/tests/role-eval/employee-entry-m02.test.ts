@@ -114,7 +114,8 @@ describe('M02 统一截止、唯一终态、去重与分段日志', () => {
     const timed = await w.call('12号测试B店\n300（苏晓禾）', 'slow-1');
     expect(performance.now() - started).toBeLessThan(180);
     expect(timed).toMatchObject({ state: 'timeout', target: 'store' });
-    expect(reply(timed)).toContain('入账结果 slow-1');
+    expect(reply(timed)).toContain('入账结果');
+    expect(reply(timed)).not.toMatch(/[0-9a-f]{64}/i);
     await new Promise(resolve => setTimeout(resolve, 300));
     expect(await w.snapshot()).toEqual(before);
     expect(w.routes.some(row => row.requestId === 'slow-1' && row.stage === 'commit' && row.late)).toBe(true);

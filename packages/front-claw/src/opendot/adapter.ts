@@ -148,7 +148,7 @@ export async function startFrontClawOpenDotService(host: OpenDotHost, deps: Adap
     ...(deps.open ? { open: deps.open } : {}),
     ...(deps.maintenanceIntervalMs ? { maintenanceIntervalMs: deps.maintenanceIntervalMs } : {}),
     // 与现有 pilot 相同：模型端口只回固定闲聊（OpenDot 模型配置复用未做，见报告）。
-    model: { complete: async () => ({ type: 'chat', text: 'Front Claw 在。' }) },
+    model: { complete: async () => ({ type: 'chat', text: '在的。' }) },
     router: { modelClassify: deps.modelClassify ?? stubModelClassifier, modelClassifyTimeoutMs: deps.modelClassifyTimeoutMs ?? 8000,
       onObservation: ({ requestId, ...record }) => { observations.set(requestId, record); } },
     onEmployeeTrace: trace => {

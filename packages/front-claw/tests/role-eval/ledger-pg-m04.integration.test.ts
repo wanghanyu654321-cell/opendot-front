@@ -29,7 +29,7 @@ async function freshDatabase(): Promise<string> {
 }
 
 const at = NOW.toISOString();
-const CONFLICT = 'Front Claw：对象在你确认前已被改动（可能别人刚改过或刚入账），这次没有写入，请重新发起。';
+const CONFLICT = '对象在你确认前已被改动（可能别人刚改过或刚入账），这次没有写入，请重新发起。';
 async function open(url: string) { await applyLatest(url); return openPerformanceStore({ [FRONT_CLAW_DATABASE_URL]: url }, { requirePostgres: true }); }
 async function rawClient(url: string) { const c = new Client({ connectionString: url }); await c.connect(); return c; }
 async function count(url: string, sql: string, params: unknown[] = []): Promise<number> {
@@ -113,7 +113,7 @@ it('真实PG先后①：撤权事务先持策略行 FOR UPDATE，更正确认因
   try {
     await admin.query('BEGIN');
     await admin.query(`SELECT * FROM front_claw_perf.performance_config WHERE key=$1 FOR UPDATE`, [ACCESS_POLICY_KEY]);
-    expect(await w.call('m-zhao', '对')).toBe('Front Claw：本次提交因争用已回滚，请查原操作结果；不要另报一笔。');
+    expect(await w.call('m-zhao', '对')).toBe('本次提交因争用已回滚，请发「入账结果」查询；不要另报一笔。');
     expect(await newEntryAmount(db.store, entry.entryId)).toBe(88000);
     expect(await count(url, `SELECT count(*)::int AS n FROM front_claw_perf.performance_revisions`)).toBe(0);
     expect((await db.store.listDrafts({ kind: 'correction' }))[0]!.status).toBe('confirming');
@@ -173,7 +173,7 @@ it('真实PG竞态：更正确认与撤权在两个独立连接池上同时发�
     const amount = await newEntryAmount(db.store, entry.entryId);
     if (reply.includes('已改账')) { tally.committed++; expect(amount).toBe(700); expect(revisions).toBe(1); }
     else {
-      tally.denied++; expect([ACCESS_DENIED, 'Front Claw：本次提交因争用已回滚，请查原操作结果；不要另报一笔。']).toContain(reply); expect(amount).toBe((2000 + round) * 100); expect(revisions).toBe(0);
+      tally.denied++; expect([ACCESS_DENIED, '本次提交因争用已回滚，请发「入账结果」查询；不要另报一笔。']).toContain(reply); expect(amount).toBe((2000 + round) * 100); expect(revisions).toBe(0);
       await grant(); expect(await w.call('m-zhao', '取消')).toContain('已取消');
     }
   }

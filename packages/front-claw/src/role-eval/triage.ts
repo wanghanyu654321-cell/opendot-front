@@ -4,7 +4,7 @@ import {
   parseAppointmentUtterance,
   parseStandaloneAppointmentTime,
 } from './appointments.js';
-import { oralProjectReportLine } from './intent-router.js';
+import { oralProjectReportLine, stripExplicitStandardRowLabel } from './intent-router.js';
 import {
   parseAddNewChoice,
   parseAskManagerChoice,
@@ -44,11 +44,11 @@ export const TRIAGE_VERSION = 'v2';
 export const TRIAGE_MAX_INPUT_CHARS = 2000;
 
 export const TOO_LONG_INPUT_REPLY =
-  'Front Claw：这条消息太长（超过 2000 字），为避免截断误判，请拆分简短后再发。没有写入任何账目。';
+  '这条消息太长（超过 2000 字），为避免截断误判，请拆分简短后再发。没有写入任何账目。';
 export const HOLD_PENDING_KEEP_REPLY =
-  'Front Claw：好的，当前待确认草稿已先保留（没有入账，也没有取消）。后续如需处理请明确发「确认入账」或「取消」。';
+  '好的，当前待确认草稿已先保留（没有入账，也没有取消）。后续如需处理请明确发「确认入账」或「取消」。';
 export const HOLD_PENDING_EMPTY_REPLY =
-  'Front Claw：你当前没有待确认草稿，没有做任何确认、取消或写入。';
+  '你当前没有待确认草稿，没有做任何确认、取消或写入。';
 
 export type TriageMode = 'v2' | 'legacy';
 export type TriageSoftRole = ModelSoftRole;
@@ -101,7 +101,7 @@ export function resolveTriageMode(
 }
 
 const STANDALONE_CONFIRM_OR_CANCEL =
-  /^(?:对|对的|确认|确认入账|确认认账|确认保存|是|是的|不是|好|好的|嗯|嗯嗯|没错|可以|ok|取消|全部确认)[。.!！~～]*$/i;
+  /^(?:对|对的|确认|确认下|确认一下|确认入账|确认认账|确认保存|是|是的|不是|好|好的|嗯|嗯嗯|没错|可以|ok|取消|全部确认)[。.!！~～]*$/i;
 
 const STRICT_EXACT_READ_COMMAND =
   /^(?:我的进度|今天进度|进度|我的业绩|本月业绩|本店汇总|全店汇总|经营汇总|门店汇总|本月汇总|预约列表|我的预约|今天谁没报|谁没报|门店排名|员工排名|入账结果(?:\s+\S+)?)$/;
@@ -213,7 +213,7 @@ export function tryFastPathTriage(
       kind: 'clarify',
       source: 'fast_path',
       reason: 'non_closing',
-      ask: 'Front Claw：没有登记预约。',
+      ask: '没有登记预约。',
       markInterleaved: false,
       suppressReminder: true,
     };
@@ -259,10 +259,11 @@ export function tryFastPathTriage(
     if (corrCmd && corrCmd !== 'invalid') {
       return { kind: 'store_write', source: 'fast_path', writeKind: 'correction' };
     }
-    const strippedReport = trimmed.replace(/^报数\s*/, '');
+    const explicitStd = stripExplicitStandardRowLabel(trimmed);
+    const strippedReport = explicitStd ?? trimmed.replace(/^报数\s*/, '');
     const oral = oralProjectReportLine(trimmed);
     const strictComplete = parseReportText(strippedReport, options.businessDay).status === 'complete';
-    const simpleLooseComplete = !/[，,。；;！!]/.test(trimmed)
+    const simpleLooseComplete = !/[，,。；;！!]/.test(strippedReport)
       && !nonClosingReportReason(trimmed)
       && (
         parseLooseReport(strippedReport, options.businessDay).status === 'complete'
@@ -385,7 +386,7 @@ export function decisionFromModelClassification(
         kind: 'clarify',
         source: 'guard',
         reason: 'non_closing',
-        ask: 'Front Claw：没有登记预约。',
+        ask: '没有登记预约。',
         markInterleaved: true,
         suppressReminder: true,
       };
