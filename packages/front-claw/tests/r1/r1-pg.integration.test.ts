@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { ACCESS_POLICY_KEY, authorize, updateAccessPolicy } from '../../src/role-eval/access-policy.js';
-import { ACCESS_DENIED, DENIED, STALE_CONSUMER } from '../../src/role-eval/employee-loop.js';
+import { ACCESS_CONFIG_ERROR, ACCESS_DENIED, DENIED, STALE_CONSUMER } from '../../src/role-eval/employee-loop.js';
 import { confirmEntryId, type PerformanceStore } from '../../src/role-eval/performance-store.js';
 import { createWecomBotHandler } from '../../src/role-eval/wecom-bot-unified-handler.js';
 import { createNotificationDispatcher, requeueUnknownNotification, NOTIFICATION_AUDIT_PREFIX } from '../../src/role-eval/notification-dispatch.js';
@@ -100,7 +100,7 @@ it('R1-PG-a3（M03-P0-1 回滚）：绕过接口把策略原文改回旧版本�
   await expect(db.store.setConfig(ACCESS_POLICY_KEY, JSON.stringify(policy(1)))).rejects.toThrow('protected_config_key');
   await rawQuery(url, `UPDATE front_claw_perf.performance_config SET value=$1 WHERE key=$2`, [JSON.stringify(policy(1)), ACCESS_POLICY_KEY]);
   expect(await authorize(db.store, wangYj, 'report_proxy', 's-b')).toMatchObject({ allowed: false, reason: 'stale_policy' });
-  expect(await w.call('m-wang-yj', SHEET(560))).toBe(ACCESS_DENIED);
+  expect(await w.call('m-wang-yj', SHEET(560))).toBe(ACCESS_CONFIG_ERROR);
   expect(await rawQuery(url, `SELECT entry_id FROM front_claw_perf.performance_entries WHERE amount=560`)).toEqual([]);
   // 版本不递增的写入直接拒绝（≤ 高水位）。
   expect(await updateAccessPolicy(db.store, { expectedVersion: 1, next: policy(2), actor: 'r1', reason: 'replay', at })).toEqual({ ok: false, reason: 'version_not_increasing' });

@@ -5,7 +5,7 @@ import { FRONT_CLAW_DATABASE_URL, openPerformanceStore, type OpenedPerformanceSt
 import { applyLatest } from '../migration/pg-harness-m08.js';
 import { createWecomBotHandler } from '../../src/role-eval/wecom-bot-unified-handler.js';
 import { ACCESS_POLICY_KEY, updateAccessPolicy } from '../../src/role-eval/access-policy.js';
-import { ACCESS_DENIED } from '../../src/role-eval/employee-loop.js';
+import { ACCESS_CONFIG_ERROR, ACCESS_DENIED } from '../../src/role-eval/employee-loop.js';
 import { confirmEntryId, type PerformanceStore } from '../../src/role-eval/performance-store.js';
 import { baseMembers, NOW, policy, world } from './access-fixture-m03.js';
 
@@ -158,7 +158,7 @@ it('真实PG矩阵抽样：只授权A店的老板排名只读A店；空配置/�
     else await c.query(`UPDATE front_claw_perf.performance_config SET value=$1 WHERE key=$2`, [raw, ACCESS_POLICY_KEY]);
     await c.end();
     w.reset();
-    for (const [member, text] of [['m-boss', '门店排名'], ['m-zhou', '经营汇总'], ['m-wang-yj', '12号测试B店\n1（小赵）']] as const) expect(await w.call(member, text)).toBe(ACCESS_DENIED);
+    for (const [member, text] of [['m-boss', '门店排名'], ['m-zhou', '经营汇总'], ['m-wang-yj', '12号测试B店\n1（小赵）']] as const) expect(await w.call(member, text)).toBe(ACCESS_CONFIG_ERROR);
     expect(w.entryStores()).toEqual([]);
   }
   expect(await newEntries(url)).toEqual([]);
