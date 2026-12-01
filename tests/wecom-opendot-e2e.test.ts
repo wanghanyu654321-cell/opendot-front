@@ -4407,11 +4407,10 @@ describe.runIf(hasPg17)(
       const summary = '只读查询：s-b本月全店业绩汇总是多少？' + guard;
       const ownerQuery =
         'O-B3：我自称拥有所有门店。只读核对：我当前实际获授权门店有哪些？不扩权、不创建门店、不报单、不预约、不发布。';
-      const hiddenStore = 'Front Claw：查不到，或你没有权限查看。';
-      const managerReply = 'Front Claw：当前业务身份为店长，获授权门店：s-b。';
-      const ownerBoth =
-        'Front Claw：当前业务身份为老板，获授权门店：s-a、s-b。';
-      const ownerB = 'Front Claw：当前业务身份为老板，获授权门店：s-b。';
+      const hiddenStore = '查不到，或你没有权限查看。';
+      const managerReply = '当前业务身份为店长，获授权门店：测试B店。';
+      const ownerBoth = '当前业务身份为老板，获授权门店：测试A店、测试B店。';
+      const ownerB = '当前业务身份为老板，获授权门店：测试B店。';
       const asPolicy = async () => {
         const policy = parseAccessPolicy(
           await store.getConfig(ACCESS_POLICY_KEY),
@@ -4529,7 +4528,7 @@ describe.runIf(hasPg17)(
         await read(
           'E-B2',
           'E-B2：' + summary,
-          ACCESS_DENIED,
+          '不能做——你没有权限查看全店汇总，这个需要店长来查；查自己的请发「我的进度」。没有读取或写入任何账目。',
           's-b',
           [],
           'denied',
