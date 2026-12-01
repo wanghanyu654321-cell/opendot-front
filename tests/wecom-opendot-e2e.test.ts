@@ -195,14 +195,16 @@ interface SentWireFrame {
   body: Record<string, unknown>;
 }
 
-function createOfflineWsClient(options: {
-  botId?: string;
-  suppressAck?: (frame: SentWireFrame) => boolean;
-  ackFor?: (
-    frame: SentWireFrame,
-    index: number,
-  ) => { errcode: number; errmsg?: string } | null;
-} = {}) {
+function createOfflineWsClient(
+  options: {
+    botId?: string;
+    suppressAck?: (frame: SentWireFrame) => boolean;
+    ackFor?: (
+      frame: SentWireFrame,
+      index: number,
+    ) => { errcode: number; errmsg?: string } | null;
+  } = {},
+) {
   const botId = options.botId ?? BOT_ID;
   const client = new WSClient({
     botId,
@@ -214,7 +216,11 @@ function createOfflineWsClient(options: {
   });
 
   const wsManager = Reflect.get(client, 'wsManager') as {
-    ws: { readyState: number; send(raw: string): void; terminate(): void } | null;
+    ws: {
+      readyState: number;
+      send(raw: string): void;
+      terminate(): void;
+    } | null;
     onAuthenticated(): void;
     handleFrame(frame: WsFrame): void;
     clearPendingMessages(reason: string): void;
@@ -305,8 +311,7 @@ function createOfflineWsClient(options: {
           aibotid: botId,
           msgtype: 'text',
           chattype: 'single',
-          create_time:
-            params.createTime ?? Math.floor(Date.now() / 1000) + 10,
+          create_time: params.createTime ?? Math.floor(Date.now() / 1000) + 10,
           from: {
             userid: params.userid,
             ...(params.corpid !== undefined ? { corpid: params.corpid } : {}),
@@ -351,7 +356,9 @@ function buildPolicy(version: number): AccessPolicy {
 async function createSeededMemoryWorld(now: () => Date) {
   const sql = new MemorySql();
   await migratePerformance(sql);
-  const pgStore = createPostgresPerformanceStore(sql, { deliveryColumns: true });
+  const pgStore = createPostgresPerformanceStore(sql, {
+    deliveryColumns: true,
+  });
   const bindings = createPostgresBindingStore(sql);
   const store: PerformanceStore = {
     ...pgStore,
@@ -361,7 +368,10 @@ async function createSeededMemoryWorld(now: () => Date) {
       const expired: Notification[] = [];
       for (const item of all) {
         if (claimed.length + expired.length >= options.limit) break;
-        if (!options.kinds.includes(item.kind) || !outboxManaged(item.notificationId)) {
+        if (
+          !options.kinds.includes(item.kind) ||
+          !outboxManaged(item.notificationId)
+        ) {
           continue;
         }
         const raw = item.delivery?.raw ?? item.status;
@@ -370,7 +380,10 @@ async function createSeededMemoryWorld(now: () => Date) {
         const phase = parsed.delivery.phase;
         const dueAt = parsed.delivery.dueAt;
         if (phase === 'queued' && dueAt && dueAt > options.nowIso) continue;
-        if ((phase === 'claimed' || phase === 'sending') && (!dueAt || dueAt > options.nowIso)) {
+        if (
+          (phase === 'claimed' || phase === 'sending') &&
+          (!dueAt || dueAt > options.nowIso)
+        ) {
           continue;
         }
         const fence = parsed.delivery.fence + 1;
@@ -416,7 +429,10 @@ async function createSeededMemoryWorld(now: () => Date) {
       const currentRow = (await pgStore.listNotifications()).find(
         (n) => n.notificationId === notificationId,
       );
-      if (!currentRow || (currentRow.delivery?.raw ?? currentRow.status) !== expectedRaw) {
+      if (
+        !currentRow ||
+        (currentRow.delivery?.raw ?? currentRow.status) !== expectedRaw
+      ) {
         return 'lost';
       }
       const config: Record<string, string | null> = {};
@@ -608,7 +624,9 @@ async function waitUntil(
     await new Promise((resolve) => setTimeout(resolve, stepMs));
   }
   const detail = describeTimeout ? await describeTimeout() : '';
-  throw new Error(`Timed out waiting for condition${detail ? `: ${detail}` : ''}`);
+  throw new Error(
+    `Timed out waiting for condition${detail ? `: ${detail}` : ''}`,
+  );
 }
 
 function createRuntimeWiringHarness(
@@ -662,11 +680,14 @@ beforeEach(() => {
   resetOpenDotSqliteState();
 });
 
-afterEach(async () => {
-  while (activeCleanups.length > 0) {
-    await activeCleanups.pop()?.();
-  }
-}, Math.max(30_000, PG_STOP_HOOK_TIMEOUT_MS));
+afterEach(
+  async () => {
+    while (activeCleanups.length > 0) {
+      await activeCleanups.pop()?.();
+    }
+  },
+  Math.max(30_000, PG_STOP_HOOK_TIMEOUT_MS),
+);
 
 describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
   test('separates employee marketing workspaces when the same member moves stores', () => {
@@ -715,10 +736,17 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       if (ownPicker) {
         const next = buildPolicy(2);
         next.members['p-wang']!.capabilities = ['correct_own', 'progress_self'];
-        expect((await updateAccessPolicy(world.store, {
-          expectedVersion: 1, next, actor: 'test-admin',
-          reason: 'create own-only picker', at: now().toISOString(),
-        })).ok).toBe(true);
+        expect(
+          (
+            await updateAccessPolicy(world.store, {
+              expectedVersion: 1,
+              next,
+              actor: 'test-admin',
+              reason: 'create own-only picker',
+              at: now().toISOString(),
+            })
+          ).ok,
+        ).toBe(true);
       }
       if (picker) {
         await world.store.insertEntries(
@@ -813,7 +841,11 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
                     if (change === 'narrow-stores')
                       next.members['p-wang']!.storeIds = ['s-b'];
                     else if (change === 'picker-query-progress-revoked')
-                      next.members['p-wang']!.capabilities = ['correct_store', 'correct_own', 'marketing'];
+                      next.members['p-wang']!.capabilities = [
+                        'correct_store',
+                        'correct_own',
+                        'marketing',
+                      ];
                     else
                       next.members['p-wang']!.capabilities = [
                         'progress_self',
@@ -887,16 +919,23 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
           offline.sent.some((frame) => frame.headers.req_id === 'open-picker'),
         );
         if (change.startsWith('picker-stale-')) {
-          await world.store.reviseEntry('pick-0', { amount: 71000 }, {
-            editorPersonId: 'p-wang',
-            reason: 'changed after listing',
-            createdAt: now().toISOString(),
-            revisionId: 'picker-revision',
-          });
+          await world.store.reviseEntry(
+            'pick-0',
+            { amount: 71000 },
+            {
+              editorPersonId: 'p-wang',
+              reason: 'changed after listing',
+              createdAt: now().toISOString(),
+              revisionId: 'picker-revision',
+            },
+          );
         }
         if (legacyPicker) {
           const draft = await world.store.getOpenDraft('p-wang');
-          if (draft?.payload.type !== 'correction' || !draft.payload.awaitingPick)
+          if (
+            draft?.payload.type !== 'correction' ||
+            !draft.payload.awaitingPick
+          )
             throw Error('expected a correction picker');
           const payload = draft.payload;
           const { newAmount, listed, reason } = payload.awaitingPick!;
@@ -904,7 +943,15 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
           payload.scope = 'own';
           payload.awaitingPick = { newAmount, listed, reason };
           payload.employeeContext.itemsDigest = createHash('sha256')
-            .update(JSON.stringify(['correction', 'amend', 'own', [], payload.awaitingPick]))
+            .update(
+              JSON.stringify([
+                'correction',
+                'amend',
+                'own',
+                [],
+                payload.awaitingPick,
+              ]),
+            )
             .digest('hex');
           await world.store.saveDraft(draft);
         }
@@ -1054,7 +1101,9 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       cmd: WsCmd.RESPONSE,
       headers: { req_id: 'req-no-corp-1' },
     });
-    expect(JSON.stringify(offline.sent[0]!.body)).toContain('回复「对」或「取消」');
+    expect(JSON.stringify(offline.sent[0]!.body)).toContain(
+      '回复「对」或「取消」',
+    );
 
     // Add a second conflicting active binding for same memberId -> missing corpid becomes ambiguous and fails closed
     await world.bindings.saveBinding({
@@ -1084,9 +1133,9 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       content: '帮我写营销文案',
     });
     await waitUntil(() => offline.sent.length === 3);
-    expect(db.getMessagesSince(WECOM_MANAGED_WORKSPACE_JID, '', '')).toHaveLength(
-      0,
-    );
+    expect(
+      db.getMessagesSince(WECOM_MANAGED_WORKSPACE_JID, '', ''),
+    ).toHaveLength(0);
   });
 
   test('Gate 3 + Phase 1 shutdown: single-consumer lease preemption, immediate stop on loss, epoch fencing, and Phase 1 release', async () => {
@@ -1288,7 +1337,9 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       content: '12号测试B店\n560（小赵）',
     });
     await waitUntil(() => offline.sent.length === 1);
-    expect(JSON.stringify(offline.sent[0]!.body)).toContain('回复「对」或「取消」');
+    expect(JSON.stringify(offline.sent[0]!.body)).toContain(
+      '回复「对」或「取消」',
+    );
 
     // 2. Concurrent A (slow marketing pass for 小赵) + B (fast store report for 小林)
     offline.emitInboundText({
@@ -1329,9 +1380,9 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
     expect(responses.some((f) => f.headers.req_id === 'req-pass-slow-A')).toBe(
       false,
     );
-    expect(responses.filter((f) => f.headers.req_id === 'req-fast-B')).toHaveLength(
-      1,
-    );
+    expect(
+      responses.filter((f) => f.headers.req_id === 'req-fast-B'),
+    ).toHaveLength(1);
     expect(passInboundSeen).toBe(1);
     expect(sends).toHaveLength(1);
     expect(JSON.stringify(sends[0]!.body)).toContain('受控营销助手回复');
@@ -1424,14 +1475,16 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
     expect(zhaoEntries[0]!.amount).toBe(56000);
 
     const confirm1Reply = JSON.stringify(
-      offline.sent.find((f) => f.headers.req_id === 'req-confirm-1')?.body ?? '',
+      offline.sent.find((f) => f.headers.req_id === 'req-confirm-1')?.body ??
+        '',
     );
     const confirm2Reply = JSON.stringify(
-      offline.sent.find((f) => f.headers.req_id === 'req-confirm-2')?.body ?? '',
+      offline.sent.find((f) => f.headers.req_id === 'req-confirm-2')?.body ??
+        '',
     );
     const confirmReplayReply = JSON.stringify(
-      offline.sent.find((f) => f.headers.req_id === 'req-confirm-replay')?.body ??
-        '',
+      offline.sent.find((f) => f.headers.req_id === 'req-confirm-replay')
+        ?.body ?? '',
     );
     expect(confirm1Reply).toContain('已入账');
     expect(confirmReplayReply).toContain('已入账');
@@ -1583,11 +1636,19 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
         imManager: coldImManager,
         ...coldHarness,
         startMaintenance: false,
-        wecomConnection: { client: coldOffline.client, leaseCheckIntervalMs: 50 },
+        wecomConnection: {
+          client: coldOffline.client,
+          leaseCheckIntervalMs: 50,
+        },
         bridgeOptions: {
           now,
           open: world.open,
-          lease: { enabled: true, owner: 'node-cold', ttlMs: 5000, renewMs: 1000 },
+          lease: {
+            enabled: true,
+            owner: 'node-cold',
+            ttlMs: 5000,
+            renewMs: 1000,
+          },
         },
       });
       expect(coldRuntime).toBeNull();
@@ -1603,7 +1664,8 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
           JSON.stringify(call).includes('reset-admin.js'),
         ),
       ).toBe(true);
-      const leaseAfterColdReject = await world.store.getConfig(CONSUMER_LEASE_KEY);
+      const leaseAfterColdReject =
+        await world.store.getConfig(CONSUMER_LEASE_KEY);
       expect(parseLeaseRecord(leaseAfterColdReject)?.owner ?? null).toBeNull();
 
       // Initialize real admin user and restart -> historical front-claw-system records self-heal
@@ -1630,11 +1692,19 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
         imManager: coldImManager,
         ...coldHarness,
         startMaintenance: false,
-        wecomConnection: { client: healedOffline.client, leaseCheckIntervalMs: 50 },
+        wecomConnection: {
+          client: healedOffline.client,
+          leaseCheckIntervalMs: 50,
+        },
         bridgeOptions: {
           now,
           open: world.open,
-          lease: { enabled: true, owner: 'node-healed', ttlMs: 5000, renewMs: 1000 },
+          lease: {
+            enabled: true,
+            owner: 'node-healed',
+            ttlMs: 5000,
+            renewMs: 1000,
+          },
         },
       });
       expect(healedRuntime).not.toBeNull();
@@ -1683,7 +1753,8 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
         executionMode: 'container',
       });
       expect(
-        db.getAgentProfileForWorkspace(zhaoWs.folder, 'admin-cold-healed')?.name,
+        db.getAgentProfileForWorkspace(zhaoWs.folder, 'admin-cold-healed')
+          ?.name,
       ).toBe(WECOM_SAFE_PROFILE_NAME);
 
       const healedC2c = db.getRegisteredGroup(legacyC2cJid);
@@ -1806,8 +1877,7 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
     });
 
     await waitUntil(
-      () =>
-        offline.sent.filter((f) => f.cmd === WsCmd.SEND_MSG).length === 2,
+      () => offline.sent.filter((f) => f.cmd === WsCmd.SEND_MSG).length === 2,
       3000,
       15,
       () => JSON.stringify({ sent: offline.sent }),
@@ -1960,7 +2030,9 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
     expect(filteredAllowed).not.toContain('Write');
     expect(filteredAllowed).not.toContain('Edit');
     expect(isToolDisallowed('bash', toolPolicy.canonicalLower)).toBe(true);
-    expect(isToolDisallowed('NotebookEdit', toolPolicy.canonicalLower)).toBe(true);
+    expect(isToolDisallowed('NotebookEdit', toolPolicy.canonicalLower)).toBe(
+      true,
+    );
     expect(PiRuntimeAdapter).toBeTypeOf('function');
 
     // 3. Real runHostAgent spawn env scrubbing + MINICLAW_AGENT_DISALLOWED_TOOLS propagation
@@ -1977,7 +2049,8 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
     fs.mkdirSync(sandboxHome, { recursive: true });
     process.env.HOME = sandboxHome;
     process.env.USERPROFILE = sandboxHome;
-    process.env.FRONT_CLAW_DATABASE_URL = 'postgres://front_app:secret@pg:5432/front_dot';
+    process.env.FRONT_CLAW_DATABASE_URL =
+      'postgres://front_app:secret@pg:5432/front_dot';
     process.env.DATABASE_URL = 'postgres://postgres:admin@pg:5432/front_dot';
     process.env.PGPASSWORD = 'admin-password';
     process.env.PGUSER = 'postgres';
@@ -2018,7 +2091,11 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
                 auto_compact_window: 0,
                 auto_compact_percentage: 0,
               },
-              skills: { mode: 'disabled', ids: [], host: { mode: 'disabled', ids: [] } },
+              skills: {
+                mode: 'disabled',
+                ids: [],
+                host: { mode: 'disabled', ids: [] },
+              },
               mcp: { mode: 'disabled', ids: [] },
             },
             disallowedTools: [...SAFE_MARKETING_DISALLOWED_TOOLS],
@@ -2050,193 +2127,200 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
     }
   }, 15_000);
 
-  test(
-    'Gate 6: passive reply and M06 proactive notification unknown ACK timeouts do not retry and remain queryable',
-    async () => {
-      let nowMs = Date.UTC(2026, 10, 12, 6, 0, 0);
-      const now = () => new Date(nowMs);
-      const world = await createSeededMemoryWorld(now);
-      const offline = createOfflineWsClient();
-      const imManager = new IMConnectionManager();
-      const groupsMap: Record<string, RegisteredGroup> = {};
-      const wiring = createRuntimeWiringHarness(groupsMap);
-      const dispatchEvents: Array<{ type: string; notificationId?: string }> = [];
+  test('Gate 6: passive reply and M06 proactive notification unknown ACK timeouts do not retry and remain queryable', async () => {
+    let nowMs = Date.UTC(2026, 10, 12, 6, 0, 0);
+    const now = () => new Date(nowMs);
+    const world = await createSeededMemoryWorld(now);
+    const offline = createOfflineWsClient();
+    const imManager = new IMConnectionManager();
+    const groupsMap: Record<string, RegisteredGroup> = {};
+    const wiring = createRuntimeWiringHarness(groupsMap);
+    const dispatchEvents: Array<{ type: string; notificationId?: string }> = [];
 
-      const runtime = await startWeComFrontClawRuntime({
-        env: {
-          FRONT_CLAW_WECOM_ENABLED: '1',
-          FRONT_CLAW_WECOM_BOT_ID: BOT_ID,
-          FRONT_CLAW_WECOM_BOT_SECRET: 'secret-1',
-          FRONT_CLAW_NOTIFY_DISPATCH: '1',
+    const runtime = await startWeComFrontClawRuntime({
+      env: {
+        FRONT_CLAW_WECOM_ENABLED: '1',
+        FRONT_CLAW_WECOM_BOT_ID: BOT_ID,
+        FRONT_CLAW_WECOM_BOT_SECRET: 'secret-1',
+        FRONT_CLAW_NOTIFY_DISPATCH: '1',
+      },
+      imManager,
+      ...wiring,
+      startMaintenance: false,
+      wecomConnection: {
+        client: offline.client,
+        sendTimeoutMs: 60,
+        leaseCheckIntervalMs: 50,
+      },
+      dispatchOptions: {
+        intervalMs: 1_000,
+        onEvent: (ev) =>
+          dispatchEvents.push(ev as { type: string; notificationId?: string }),
+      },
+      bridgeOptions: {
+        now,
+        open: world.open,
+        lease: { enabled: true, owner: 'node-g6', ttlMs: 5000, renewMs: 1000 },
+      },
+    });
+    expect(runtime).not.toBeNull();
+    expect(runtime!.dispatchStatus).toBe('started');
+    activeCleanups.push(() => runtime!.close());
+
+    // Suppress ACK on both passive reply (RESPONSE) and proactive notify (SEND_MSG)
+    offline.setSuppressAck(
+      (frame) => frame.cmd === WsCmd.RESPONSE || frame.cmd === WsCmd.SEND_MSG,
+    );
+
+    // 1. Register an appointment -> passive reply ACK times out -> unknown, no passive retry
+    offline.emitInboundText({
+      reqId: 'req-appt-1',
+      msgid: 'msg-appt-1',
+      userid: 'm-zhao',
+      content: '预约明天下午3点张小姐来做护理',
+    });
+    await waitUntil(() =>
+      offline.sent.some((f) => f.headers.req_id === 'req-appt-1'),
+    );
+    await new Promise((r) => setTimeout(r, 120));
+    expect(
+      offline.sent.filter((f) => f.headers.req_id === 'req-appt-1'),
+    ).toHaveLength(1);
+    expect(log.warn).toHaveBeenCalled();
+
+    // Confirm appointment -> creates M06 notification -> dispatcher runs, sendMessage ACK times out -> unknown, never resends
+    offline.emitInboundText({
+      reqId: 'req-appt-2',
+      msgid: 'msg-appt-2',
+      userid: 'm-zhao',
+      content: '对',
+    });
+
+    await waitUntil(
+      () =>
+        offline.sent.some((f) => f.cmd === WsCmd.SEND_MSG) &&
+        dispatchEvents.some((e) => e.type === 'unknown_alert'),
+      6000,
+      15,
+      async () =>
+        JSON.stringify({
+          sent: offline.sent,
+          dispatchEvents,
+          notifications: await world.store.listNotifications(),
+          appts: await world.store.listAppointments(),
+        }),
+    );
+    // Allow another dispatch interval to pass: must NOT resend unknown notification
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(offline.sent.filter((f) => f.cmd === WsCmd.SEND_MSG)).toHaveLength(
+      1,
+    );
+
+    const notifications = await world.store.listNotifications();
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]!.status).toBe('unknown');
+
+    // Allow passive ACK again to query back truthful status via 我的预约
+    offline.setSuppressAck(() => false);
+    offline.emitInboundText({
+      reqId: 'req-query-appt',
+      msgid: 'msg-query-appt',
+      userid: 'm-zhao',
+      content: '我的预约',
+    });
+    await waitUntil(() =>
+      offline.sent.some((f) => f.headers.req_id === 'req-query-appt'),
+    );
+    const queryReply = JSON.stringify(
+      offline.sent.find((f) => f.headers.req_id === 'req-query-appt')!.body,
+    );
+    expect(queryReply).toContain('发送结果未知，未确认送达');
+
+    // Guardrail fail-closed runtime check: point FRONT_CLAW_WECOM_WORKSPACE_JID to a host-mode workspace
+    const unsafeGroupsMap: Record<string, RegisteredGroup> = {};
+    const unsafeWiring = createRuntimeWiringHarness(unsafeGroupsMap);
+    unsafeWiring.registerGroup('web:unsafe-host', {
+      name: 'Unsafe Host',
+      folder: 'unsafe-host',
+      added_at: new Date().toISOString(),
+      created_by: 'admin-e2e',
+      is_home: false,
+      executionMode: 'host',
+    });
+    const unsafeOffline = createOfflineWsClient({ botId: 'bot-unsafe-1' });
+    const unsafeIm = new IMConnectionManager();
+    const unsafeWorld = await createSeededMemoryWorld(now);
+    await unsafeWorld.bindings.saveBinding({
+      botId: 'bot-unsafe-1',
+      corpId: CORP_ID,
+      memberId: 'm-zhao',
+      accountId: 'a-zhao',
+      version: 1,
+      active: true,
+    });
+    const unsafeRuntime = await startWeComFrontClawRuntime({
+      env: {
+        FRONT_CLAW_WECOM_ENABLED: '1',
+        FRONT_CLAW_WECOM_BOT_ID: 'bot-unsafe-1',
+        FRONT_CLAW_WECOM_BOT_SECRET: 'secret-unsafe',
+        FRONT_CLAW_WECOM_WORKSPACE_JID: 'web:unsafe-host',
+        FRONT_CLAW_NOTIFY_DISPATCH: '0',
+      },
+      imManager: unsafeIm,
+      ...unsafeWiring,
+      startMaintenance: false,
+      wecomConnection: {
+        client: unsafeOffline.client,
+        leaseCheckIntervalMs: 50,
+      },
+      bridgeOptions: {
+        now,
+        open: unsafeWorld.open,
+        lease: {
+          enabled: true,
+          owner: 'unsafe-guard',
+          ttlMs: 5000,
+          renewMs: 1000,
         },
-        imManager,
-        ...wiring,
-        startMaintenance: false,
-        wecomConnection: {
-          client: offline.client,
-          sendTimeoutMs: 60,
-          leaseCheckIntervalMs: 50,
-        },
-        dispatchOptions: {
-          intervalMs: 1_000,
-          onEvent: (ev) =>
-            dispatchEvents.push(ev as { type: string; notificationId?: string }),
-        },
-        bridgeOptions: {
-          now,
-          open: world.open,
-          lease: { enabled: true, owner: 'node-g6', ttlMs: 5000, renewMs: 1000 },
-        },
-      });
-      expect(runtime).not.toBeNull();
-      expect(runtime!.dispatchStatus).toBe('started');
-      activeCleanups.push(() => runtime!.close());
-
-      // Suppress ACK on both passive reply (RESPONSE) and proactive notify (SEND_MSG)
-      offline.setSuppressAck(
-        (frame) =>
-          frame.cmd === WsCmd.RESPONSE || frame.cmd === WsCmd.SEND_MSG,
-      );
-
-      // 1. Register an appointment -> passive reply ACK times out -> unknown, no passive retry
-      offline.emitInboundText({
-        reqId: 'req-appt-1',
-        msgid: 'msg-appt-1',
-        userid: 'm-zhao',
-        content: '预约明天下午3点张小姐来做护理',
-      });
-      await waitUntil(() =>
-        offline.sent.some((f) => f.headers.req_id === 'req-appt-1'),
-      );
-      await new Promise((r) => setTimeout(r, 120));
-      expect(
-        offline.sent.filter((f) => f.headers.req_id === 'req-appt-1'),
-      ).toHaveLength(1);
-      expect(log.warn).toHaveBeenCalled();
-
-      // Confirm appointment -> creates M06 notification -> dispatcher runs, sendMessage ACK times out -> unknown, never resends
-      offline.emitInboundText({
-        reqId: 'req-appt-2',
-        msgid: 'msg-appt-2',
-        userid: 'm-zhao',
-        content: '对',
-      });
-
-      await waitUntil(
-        () =>
-          offline.sent.some((f) => f.cmd === WsCmd.SEND_MSG) &&
-          dispatchEvents.some((e) => e.type === 'unknown_alert'),
-        6000,
-        15,
-        async () =>
-          JSON.stringify({
-            sent: offline.sent,
-            dispatchEvents,
-            notifications: await world.store.listNotifications(),
-            appts: await world.store.listAppointments(),
-          }),
-      );
-      // Allow another dispatch interval to pass: must NOT resend unknown notification
-      await new Promise((r) => setTimeout(r, 1200));
-      expect(offline.sent.filter((f) => f.cmd === WsCmd.SEND_MSG)).toHaveLength(
-        1,
-      );
-
-      const notifications = await world.store.listNotifications();
-      expect(notifications).toHaveLength(1);
-      expect(notifications[0]!.status).toBe('unknown');
-
-      // Allow passive ACK again to query back truthful status via 我的预约
-      offline.setSuppressAck(() => false);
-      offline.emitInboundText({
-        reqId: 'req-query-appt',
-        msgid: 'msg-query-appt',
-        userid: 'm-zhao',
-        content: '我的预约',
-      });
-      await waitUntil(() =>
-        offline.sent.some((f) => f.headers.req_id === 'req-query-appt'),
-      );
-      const queryReply = JSON.stringify(
-        offline.sent.find((f) => f.headers.req_id === 'req-query-appt')!.body,
-      );
-      expect(queryReply).toContain('发送结果未知，未确认送达');
-
-      // Guardrail fail-closed runtime check: point FRONT_CLAW_WECOM_WORKSPACE_JID to a host-mode workspace
-      const unsafeGroupsMap: Record<string, RegisteredGroup> = {};
-      const unsafeWiring = createRuntimeWiringHarness(unsafeGroupsMap);
-      unsafeWiring.registerGroup('web:unsafe-host', {
-        name: 'Unsafe Host',
-        folder: 'unsafe-host',
-        added_at: new Date().toISOString(),
-        created_by: 'admin-e2e',
-        is_home: false,
-        executionMode: 'host',
-      });
-      const unsafeOffline = createOfflineWsClient({ botId: 'bot-unsafe-1' });
-      const unsafeIm = new IMConnectionManager();
-      const unsafeWorld = await createSeededMemoryWorld(now);
-      await unsafeWorld.bindings.saveBinding({
-        botId: 'bot-unsafe-1',
-        corpId: CORP_ID,
-        memberId: 'm-zhao',
-        accountId: 'a-zhao',
-        version: 1,
-        active: true,
-      });
-      const unsafeRuntime = await startWeComFrontClawRuntime({
-        env: {
-          FRONT_CLAW_WECOM_ENABLED: '1',
-          FRONT_CLAW_WECOM_BOT_ID: 'bot-unsafe-1',
-          FRONT_CLAW_WECOM_BOT_SECRET: 'secret-unsafe',
-          FRONT_CLAW_WECOM_WORKSPACE_JID: 'web:unsafe-host',
-          FRONT_CLAW_NOTIFY_DISPATCH: '0',
-        },
-        imManager: unsafeIm,
-        ...unsafeWiring,
-        startMaintenance: false,
-        wecomConnection: { client: unsafeOffline.client, leaseCheckIntervalMs: 50 },
-        bridgeOptions: {
-          now,
-          open: unsafeWorld.open,
-          lease: { enabled: true, owner: 'unsafe-guard', ttlMs: 5000, renewMs: 1000 },
-          modelClassify: async () => ({
-            intent: 'marketing',
-            object: null,
-            action: null,
-            slots: {},
-            confidence: 0.99,
-            uncertain: false,
-          }),
-        },
-      });
-      expect(unsafeRuntime).not.toBeNull();
-      activeCleanups.push(() => unsafeRuntime!.close());
-      unsafeOffline.emitInboundText({
-        reqId: 'req-unsafe-pass',
-        msgid: 'msg-unsafe-pass',
-        userid: 'm-zhao',
-        content: '帮我写护肤推广文案',
-      });
-      await waitUntil(() =>
-        unsafeOffline.sent.some((f) => f.headers.req_id === 'req-unsafe-pass'),
-      );
-      expect(
-        JSON.stringify(
-          unsafeOffline.sent.find((f) => f.headers.req_id === 'req-unsafe-pass')!
-            .body,
-        ),
-      ).toContain(BRIDGE_AGENT_GUARDRAIL_DENIED_REPLY);
-      expect(db.getMessagesSince('web:unsafe-host', { timestamp: '', id: '' })).toHaveLength(0);
-    },
-    15_000,
-  );
+        modelClassify: async () => ({
+          intent: 'marketing',
+          object: null,
+          action: null,
+          slots: {},
+          confidence: 0.99,
+          uncertain: false,
+        }),
+      },
+    });
+    expect(unsafeRuntime).not.toBeNull();
+    activeCleanups.push(() => unsafeRuntime!.close());
+    unsafeOffline.emitInboundText({
+      reqId: 'req-unsafe-pass',
+      msgid: 'msg-unsafe-pass',
+      userid: 'm-zhao',
+      content: '帮我写护肤推广文案',
+    });
+    await waitUntil(() =>
+      unsafeOffline.sent.some((f) => f.headers.req_id === 'req-unsafe-pass'),
+    );
+    expect(
+      JSON.stringify(
+        unsafeOffline.sent.find((f) => f.headers.req_id === 'req-unsafe-pass')!
+          .body,
+      ),
+    ).toContain(BRIDGE_AGENT_GUARDRAIL_DENIED_REPLY);
+    expect(
+      db.getMessagesSince('web:unsafe-host', { timestamp: '', id: '' }),
+    ).toHaveLength(0);
+  }, 15_000);
 
   test('Outbox × WeCom receipt: unknown / partial multi-chunk locks uncertain without replay, chunk-1 rejected fails definitively, and 4-stage telemetry correlates with ASCII enums', async () => {
     expect(normalizeWeComObservationRoute('快通道')).toBe('fast_path');
     expect(normalizeWeComObservationRoute('模型')).toBe('model');
     expect(normalizeWeComObservationRoute('追问')).toBe('clarify');
-    expect(normalizeWeComObservationRoute('包含顾客张三')).toBe('unknown_route');
+    expect(normalizeWeComObservationRoute('包含顾客张三')).toBe(
+      'unknown_route',
+    );
     expect(normalizeWeComObservationGateReason('通过')).toBe('accepted');
     expect(normalizeWeComObservationGateReason('客户张三5800元')).toBe(
       'redacted',
@@ -2280,7 +2364,12 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       bridgeOptions: {
         now,
         open: world.open,
-        lease: { enabled: true, owner: 'node-outbox', ttlMs: 5000, renewMs: 1000 },
+        lease: {
+          enabled: true,
+          owner: 'node-outbox',
+          ttlMs: 5000,
+          renewMs: 1000,
+        },
         modelClassify: async () => ({
           intent: 'marketing',
           object: null,
@@ -2802,7 +2891,9 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       '"redacted"',
     );
 
-    const serializedAllSpans = JSON.stringify(allSpans.map((s) => s.attributes));
+    const serializedAllSpans = JSON.stringify(
+      allSpans.map((s) => s.attributes),
+    );
     for (const secret of [
       'msg-outbox-1',
       'msg-outbox-fast-1',
@@ -2915,7 +3006,12 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       bridgeOptions: {
         now,
         open: world.open,
-        lease: { enabled: true, owner: 'node-revoke', ttlMs: 5000, renewMs: 1000 },
+        lease: {
+          enabled: true,
+          owner: 'node-revoke',
+          ttlMs: 5000,
+          renewMs: 1000,
+        },
         modelClassify: async () => ({
           intent: 'marketing',
           object: null,
@@ -3002,7 +3098,9 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
     expect(
       JSON.parse(
         String(
-          deliverySpan!.attributes['langfuse.observation.metadata.outbox_status'],
+          deliverySpan!.attributes[
+            'langfuse.observation.metadata.outbox_status'
+          ],
         ),
       ),
     ).toBe('failed');
@@ -3056,7 +3154,12 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       bridgeOptions: {
         now,
         open: world.open,
-        lease: { enabled: true, owner: 'node-skill-1', ttlMs: 5000, renewMs: 1000 },
+        lease: {
+          enabled: true,
+          owner: 'node-skill-1',
+          ttlMs: 5000,
+          renewMs: 1000,
+        },
         modelClassify: async () => ({
           intent: 'marketing',
           object: null,
@@ -3197,7 +3300,12 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       bridgeOptions: {
         now,
         open: world.open,
-        lease: { enabled: true, owner: 'node-skill-2', ttlMs: 5000, renewMs: 1000 },
+        lease: {
+          enabled: true,
+          owner: 'node-skill-2',
+          ttlMs: 5000,
+          renewMs: 1000,
+        },
       },
     });
     expect(invalidRuntime).not.toBeNull();
@@ -3236,7 +3344,12 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       bridgeOptions: {
         now,
         open: world.open,
-        lease: { enabled: true, owner: 'node-skill-3', ttlMs: 5000, renewMs: 1000 },
+        lease: {
+          enabled: true,
+          owner: 'node-skill-3',
+          ttlMs: 5000,
+          renewMs: 1000,
+        },
       },
     });
     expect(offRuntime).not.toBeNull();
@@ -3289,7 +3402,12 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       bridgeOptions: {
         now,
         open: world.open,
-        lease: { enabled: true, owner: 'node-oral-ux', ttlMs: 5000, renewMs: 1000 },
+        lease: {
+          enabled: true,
+          owner: 'node-oral-ux',
+          ttlMs: 5000,
+          renewMs: 1000,
+        },
         modelClassify: async ({ text }) => {
           if (text.includes('文案')) {
             return {
@@ -3516,7 +3634,12 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       bridgeOptions: {
         now,
         open: world.open,
-        lease: { enabled: true, owner: 'node-p2-full', ttlMs: 5000, renewMs: 1000 },
+        lease: {
+          enabled: true,
+          owner: 'node-p2-full',
+          ttlMs: 5000,
+          renewMs: 1000,
+        },
         modelClassify: async () => ({
           intent: 'marketing',
           object: null,
@@ -3577,8 +3700,8 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
       offline.sent.some((f) => f.headers.req_id === 'req-lin-mgr-denied'),
     );
     const linDeniedReply = JSON.stringify(
-      offline.sent.find((f) => f.headers.req_id === 'req-lin-mgr-denied')?.body ??
-        '',
+      offline.sent.find((f) => f.headers.req_id === 'req-lin-mgr-denied')
+        ?.body ?? '',
     );
     expect(linDeniedReply).toContain('店长经营复盘仅对本店店长或老板开放');
 
@@ -3894,6 +4017,307 @@ describe('OpenDot × Front Claw E2E Convergence & Hard Gates', () => {
     expect((await deliverOriginal('marketing')).status).toBe('failed');
     expect(sent()).toBe(before + 1);
   }, 15_000);
+
+  test('Outbound E2E: training reply redaction and cross-day manager_ops snapshot conflict guard on final WeCom wire frames', async () => {
+    let nowMs = Date.UTC(2026, 10, 28, 6, 0, 0); // 2026-11-28 14:00 Asia/Shanghai
+    const now = () => new Date(nowMs);
+    const world = await createSeededMemoryWorld(now);
+
+    // Day 1 (2026-11-28): seed 1 confirmed entry = 1000元
+    await world.store.insertEntries([
+      {
+        entryId: 'e2e-crossday-1',
+        storeId: 's-b',
+        businessDay: '2026-11-28',
+        ownerPersonId: 'p-zhao',
+        ownerName: '小赵',
+        reporterPersonId: 'p-zhao',
+        customerName: '赵姐',
+        amount: 100000,
+        amountType: 'consultant',
+        note: '肩颈护理',
+        status: 'confirmed',
+        disputed: false,
+        createdAt: '2026-11-28T04:00:00Z',
+      },
+    ]);
+
+    const offline = createOfflineWsClient();
+    const imManager = new IMConnectionManager();
+    const groupsMap: Record<string, RegisteredGroup> = {};
+    const wiring = createRuntimeWiringHarness(groupsMap);
+    const testUserSkillsDir = path.join(
+      tmp,
+      'skills',
+      'admin-e2e-outbound-guards',
+    );
+
+    const runtime = await startWeComFrontClawRuntime({
+      env: {
+        FRONT_CLAW_WECOM_ENABLED: '1',
+        FRONT_CLAW_WECOM_BOT_ID: BOT_ID,
+        FRONT_CLAW_WECOM_BOT_SECRET: 'secret-outbound-guards',
+        FRONT_CLAW_NOTIFY_DISPATCH: '0',
+      },
+      imManager,
+      ...wiring,
+      userSkillsDir: testUserSkillsDir,
+      startMaintenance: false,
+      wecomConnection: { client: offline.client, leaseCheckIntervalMs: 50 },
+      bridgeOptions: {
+        now,
+        open: world.open,
+        lease: {
+          enabled: true,
+          owner: 'node-outbound-guards',
+          ttlMs: 48 * 3600 * 1000,
+          renewMs: 1000,
+        },
+        modelClassify: async () => ({
+          intent: 'marketing',
+          object: null,
+          action: null,
+          slots: {},
+          confidence: 0.99,
+          uncertain: false,
+        }),
+      },
+    });
+    expect(runtime).not.toBeNull();
+    activeCleanups.push(async () => {
+      await runtime!.close();
+      await imManager.disconnectAll();
+    });
+
+    const managerJid = `wecom:c2c:${CORP_ID}:m-wang-yj`;
+    const trainingWs = deriveWeComEmployeeWorkspace({
+      corpId: CORP_ID,
+      botId: BOT_ID,
+      memberId: 'm-wang-yj',
+      storeId: 's-b',
+      targetRole: 'training',
+    });
+    const managerOpsWs = deriveWeComEmployeeWorkspace({
+      corpId: CORP_ID,
+      botId: BOT_ID,
+      memberId: 'm-wang-yj',
+      storeId: 's-b',
+      targetRole: 'manager_ops',
+    });
+
+    const extractSentText = (frame: SentWireFrame | undefined): string => {
+      const body = frame?.body as
+        | { markdown?: { content?: string }; text?: { content?: string } }
+        | undefined;
+      return (
+        body?.markdown?.content ??
+        body?.text?.content ??
+        JSON.stringify(body ?? '')
+      );
+    };
+
+    // Case 1: Training model reply leaking old .md filename / line numbers / external org names / Front Claw prefix / 64-hex
+    offline.emitInboundText({
+      reqId: 'req-tr-outbound-1',
+      msgid: 'msg-tr-outbound-1',
+      userid: 'm-wang-yj',
+      corpid: CORP_ID,
+      content: '家访五步法怎么带教新人？',
+    });
+    await waitUntil(() =>
+      db
+        .getMessagesSince(trainingWs.jid, { timestamp: '', id: '' })
+        .some((m) => m.id === 'msg-tr-outbound-1'),
+    );
+    const trainingMsg = db
+      .getMessagesSince(trainingWs.jid, { timestamp: '', id: '' })
+      .find((m) => m.id === 'msg-tr-outbound-1')!;
+    const trainingTurn = ChannelTurnRuntime.start({
+      provider: 'wecom',
+      accountId: BOT_ID,
+      sourceJid: trainingMsg.source_jid!,
+      chatId: `c2c:${CORP_ID}:m-wang-yj`,
+      externalMessageId: trainingMsg.id,
+    });
+    activeCleanups.push(() => {
+      trainingTurn.interrupt('test_cleanup');
+    });
+
+    const leakedTrainingReply =
+      'Front Claw：根据 线上家访学员精准判断宝典_完整详尽版.md（L97-106）与 爱美云.md#L12-L30，参考 博越医疗、明正言顺、张家界skin美肌 案例（' +
+      'e'.repeat(64) +
+      '）：带教新人做家访先抓三个关键动作。';
+    const beforeTrainingSend = offline.sent.filter(
+      (f) => f.cmd === WsCmd.SEND_MSG,
+    ).length;
+    const trDeliver = await deliverWeComTextViaOutbox({
+      imManager,
+      targetJid: managerJid,
+      text: leakedTrainingReply,
+      correlationId: 'corr-tr-outbound-1',
+      workspaceJid: trainingWs.jid,
+      outbox: {
+        provider: 'wecom',
+        accountId: BOT_ID,
+        sourceJid: managerJid,
+        chatId: `c2c:${CORP_ID}:m-wang-yj`,
+        turnRunId: trainingTurn.runId,
+        ordinal: 1,
+        kind: 'text',
+        payload: { text: leakedTrainingReply },
+        idempotencyKey: `${trainingTurn.runId}:tr:1`,
+        owner: 'test-outbound-guard',
+      },
+    });
+    expect(trDeliver.status).toBe('delivered');
+    const trFrames = offline.sent.filter((f) => f.cmd === WsCmd.SEND_MSG);
+    expect(trFrames).toHaveLength(beforeTrainingSend + 1);
+    const trWireText = extractSentText(trFrames.at(-1));
+    expect(trWireText).toContain('带教新人做家访先抓三个关键动作');
+    expect(trWireText).not.toMatch(/\.md\b/i);
+    expect(trWireText).not.toMatch(/\bL\d+-L?\d+\b/i);
+    expect(trWireText).not.toMatch(/[0-9a-f]{64}/i);
+    expect(trWireText).not.toMatch(/Front Claw/i);
+    expect(trWireText).not.toContain('博越医疗');
+    expect(trWireText).not.toContain('爱美云');
+    expect(trWireText).not.toContain('明正言顺');
+    expect(trWireText).not.toContain('张家界skin美肌');
+
+    // Case 2: Cross-day manager_ops snapshot conflict (Day 1 = 1000元 vs Day 2 = 280元, month = 1280元)
+    offline.emitInboundText({
+      reqId: 'req-ops-day1',
+      msgid: 'msg-ops-day1',
+      userid: 'm-wang-yj',
+      corpid: CORP_ID,
+      content: '请给我日报建议和经营诊断',
+    });
+    await waitUntil(() =>
+      db
+        .getMessagesSince(managerOpsWs.jid, { timestamp: '', id: '' })
+        .some((m) => m.id === 'msg-ops-day1'),
+    );
+    const day1Stored = db
+      .getMessagesSince(managerOpsWs.jid, { timestamp: '', id: '' })
+      .find((m) => m.id === 'msg-ops-day1')!;
+    expect(day1Stored.content).toContain('业务日：2026-11-28');
+    expect(day1Stored.content).toContain('今日已确认业绩：1000元（1笔）');
+
+    // Roll to Day 2 (2026-11-29) and insert a new 280元 confirmed entry
+    nowMs = Date.UTC(2026, 10, 29, 6, 0, 0); // 2026-11-29 14:00 Asia/Shanghai
+    await world.store.insertEntries([
+      {
+        entryId: 'e2e-crossday-2',
+        storeId: 's-b',
+        businessDay: '2026-11-29',
+        ownerPersonId: 'p-zhao',
+        ownerName: '小赵',
+        reporterPersonId: 'p-zhao',
+        customerName: '钱姐',
+        amount: 28000,
+        amountType: 'consultant',
+        note: '肩颈护理',
+        status: 'confirmed',
+        disputed: false,
+        createdAt: '2026-11-29T04:00:00Z',
+      },
+    ]);
+
+    offline.emitInboundText({
+      reqId: 'req-ops-day2',
+      msgid: 'msg-ops-day2',
+      userid: 'm-wang-yj',
+      corpid: CORP_ID,
+      content: '请给我今天日报建议和经营诊断',
+    });
+    await waitUntil(() =>
+      db
+        .getMessagesSince(managerOpsWs.jid, { timestamp: '', id: '' })
+        .some((m) => m.id === 'msg-ops-day2'),
+    );
+    const day2Stored = db
+      .getMessagesSince(managerOpsWs.jid, { timestamp: '', id: '' })
+      .find((m) => m.id === 'msg-ops-day2')!;
+    expect(day2Stored.content).toContain('业务日：2026-11-29');
+    expect(day2Stored.content).toContain('今日已确认业绩：280元（1笔）');
+    expect(day2Stored.content).toContain('本月累计已确认业绩：1280元（2笔）');
+    expect(day2Stored.content).toContain(
+      '口径硬约束：门店今日与本月业绩数字一律以本轮快照为准，若与历史聊天中的旧数字不一致，严禁沿用旧数字。',
+    );
+
+    const opsDay2Turn = ChannelTurnRuntime.start({
+      provider: 'wecom',
+      accountId: BOT_ID,
+      sourceJid: day2Stored.source_jid!,
+      chatId: `c2c:${CORP_ID}:m-wang-yj`,
+      externalMessageId: day2Stored.id,
+    });
+    activeCleanups.push(() => {
+      opsDay2Turn.interrupt('test_cleanup');
+    });
+
+    // 2a: Model polluted by Day 1's 1000元 -> outbound guard prepends authoritative Day 2 snapshot correction
+    const staleOpsReply =
+      'Front Claw：今日已确认业绩 1000元，建议今天重点盘点大单客户。';
+    const opsConflicted = await deliverWeComTextViaOutbox({
+      imManager,
+      targetJid: managerJid,
+      text: staleOpsReply,
+      correlationId: 'corr-ops-day2-conflict',
+      workspaceJid: managerOpsWs.jid,
+      outbox: {
+        provider: 'wecom',
+        accountId: BOT_ID,
+        sourceJid: managerJid,
+        chatId: `c2c:${CORP_ID}:m-wang-yj`,
+        turnRunId: opsDay2Turn.runId,
+        ordinal: 1,
+        kind: 'text',
+        payload: { text: staleOpsReply },
+        idempotencyKey: `${opsDay2Turn.runId}:ops:1`,
+        owner: 'test-outbound-guard',
+      },
+    });
+    expect(opsConflicted.status).toBe('delivered');
+    const opsConflictWire = extractSentText(
+      offline.sent.filter((f) => f.cmd === WsCmd.SEND_MSG).at(-1),
+    );
+    expect(opsConflictWire).not.toMatch(/Front Claw/i);
+    expect(opsConflictWire).toContain(
+      '【最新账本口径校对（以本轮实时快照为准）】',
+    );
+    expect(opsConflictWire).toContain('业务日：2026-11-29');
+    expect(opsConflictWire).toContain('今日已确认业绩：280元（1笔）');
+    expect(opsConflictWire).toContain('本月累计已确认业绩：1280元（2笔）');
+
+    // 2b: Model accurately quotes Day 2 numbers while validly comparing Day 1 -> no false-positive correction banner
+    const accurateOpsReply =
+      '昨日业绩 1000元，今日已确认业绩 280元，本月累计业绩 1280元，建议晚间推进复购。';
+    const opsClean = await deliverWeComTextViaOutbox({
+      imManager,
+      targetJid: managerJid,
+      text: accurateOpsReply,
+      correlationId: 'corr-ops-day2-clean',
+      workspaceJid: managerOpsWs.jid,
+      outbox: {
+        provider: 'wecom',
+        accountId: BOT_ID,
+        sourceJid: managerJid,
+        chatId: `c2c:${CORP_ID}:m-wang-yj`,
+        turnRunId: opsDay2Turn.runId,
+        ordinal: 2,
+        kind: 'text',
+        payload: { text: accurateOpsReply },
+        idempotencyKey: `${opsDay2Turn.runId}:ops:2`,
+        owner: 'test-outbound-guard',
+      },
+    });
+    expect(opsClean.status).toBe('delivered');
+    const opsCleanWire = extractSentText(
+      offline.sent.filter((f) => f.cmd === WsCmd.SEND_MSG).at(-1),
+    );
+    expect(opsCleanWire).not.toContain('【最新账本口径校对');
+    expect(opsCleanWire).toBe(accurateOpsReply);
+  }, 15_000);
 });
 
 const pgBin =
@@ -3903,137 +4327,133 @@ const hasPg17 = fs.existsSync(path.join(pgBin, 'initdb'));
 describe.runIf(hasPg17)(
   'OpenDot × Front Claw Real PostgreSQL 17 Convergence',
   () => {
-    test(
-      'acquires real PG 17 ConsumerLease, fences stale consumer, and executes single-entry store confirmation',
-      async () => {
-        const cluster = await startPgCluster();
-        activeCleanups.push(() => cluster.stop());
-        const sql = await openSql(cluster.url);
-        try {
-          await migratePerformance(sql.client, readPerformanceMigration());
-          await migrateUp(sql.client, { apply: true });
-        } finally {
-          await sql.close();
-        }
-        const now = () => new Date(Date.UTC(2026, 10, 12, 6, 0, 0));
-        const openedAdmin = await openPerformanceStore(
-          { FRONT_CLAW_DATABASE_URL: cluster.url },
-          { requirePostgres: true },
-        );
-        try {
-          const store = openedAdmin.store;
-          const bindings = openedAdmin.bindings;
+    test('acquires real PG 17 ConsumerLease, fences stale consumer, and executes single-entry store confirmation', async () => {
+      const cluster = await startPgCluster();
+      activeCleanups.push(() => cluster.stop());
+      const sql = await openSql(cluster.url);
+      try {
+        await migratePerformance(sql.client, readPerformanceMigration());
+        await migrateUp(sql.client, { apply: true });
+      } finally {
+        await sql.close();
+      }
+      const now = () => new Date(Date.UTC(2026, 10, 12, 6, 0, 0));
+      const openedAdmin = await openPerformanceStore(
+        { FRONT_CLAW_DATABASE_URL: cluster.url },
+        { requirePostgres: true },
+      );
+      try {
+        const store = openedAdmin.store;
+        const bindings = openedAdmin.bindings;
 
-          await store.savePerson({
-            personId: 'p-zhao',
-            accountId: 'a-zhao',
-            memberId: 'm-zhao',
-            displayName: '小赵',
-            storeId: 's-b',
-            storeName: '测试B店',
-            tier: 'employee',
-            roles: ['marketing'],
-            active: true,
-          });
-          await store.setConfig(
-            'employee-loop:m01',
-            JSON.stringify({
-              enabled: true,
-              storeId: 's-b',
-              memberIds: ['m-zhao'],
-            }),
-          );
-          await bindings.saveBinding({
-            botId: BOT_ID,
-            corpId: CORP_ID,
-            memberId: 'm-zhao',
-            accountId: 'a-zhao',
-            version: 1,
-            active: true,
-          });
-          await updateAccessPolicy(store, {
-            expectedVersion: null,
-            next: buildPolicy(1),
-            actor: 'pg17-e2e',
-            reason: 'init',
-            at: now().toISOString(),
-          });
-        } finally {
-          await openedAdmin.close();
-        }
-
-        const offline = createOfflineWsClient();
-        const imManager = new IMConnectionManager();
-        const groupsMap: Record<string, RegisteredGroup> = {};
-        const wiring = createRuntimeWiringHarness(groupsMap);
-
-        const runtime = await startWeComFrontClawRuntime({
-          env: {
-            FRONT_CLAW_WECOM_ENABLED: '1',
-            FRONT_CLAW_WECOM_BOT_ID: BOT_ID,
-            FRONT_CLAW_WECOM_BOT_SECRET: 'pg17-secret',
-            FRONT_CLAW_DATABASE_URL: cluster.url,
-            FRONT_CLAW_NOTIFY_DISPATCH: '0',
-          },
-          imManager,
-          ...wiring,
-          startMaintenance: false,
-          wecomConnection: { client: offline.client, leaseCheckIntervalMs: 50 },
-          bridgeOptions: { now },
+        await store.savePerson({
+          personId: 'p-zhao',
+          accountId: 'a-zhao',
+          memberId: 'm-zhao',
+          displayName: '小赵',
+          storeId: 's-b',
+          storeName: '测试B店',
+          tier: 'employee',
+          roles: ['marketing'],
+          active: true,
         });
-        try {
-          expect(runtime).not.toBeNull();
-          expect(runtime!.bridge.driver).toBe('postgres');
-          expect(runtime!.bridge.leaseHeld()).toBe(true);
-
-          offline.emitInboundText({
-            reqId: 'pg-req-1',
-            msgid: 'pg-msg-1',
-            userid: 'm-zhao',
-            content: '12号测试B店\n560（小赵）',
-          });
-          await waitUntil(() =>
-            offline.sent.some((f) => f.headers.req_id === 'pg-req-1'),
-          );
-
-          offline.emitInboundText({
-            reqId: 'pg-req-2',
-            msgid: 'pg-msg-2',
-            userid: 'm-zhao',
-            content: '对',
-          });
-          await waitUntil(() =>
-            offline.sent.some(
-              (f) =>
-                f.headers.req_id === 'pg-req-2' &&
-                JSON.stringify(f.body).includes('已入账'),
-            ),
-          );
-        } finally {
-          await runtime?.close();
-          await imManager.disconnectAll();
-        }
-
-        const verify = await openPerformanceStore(
-          { FRONT_CLAW_DATABASE_URL: cluster.url },
-          { requirePostgres: true },
-        );
-        try {
-          const entries = await verify.store.listEntries({
+        await store.setConfig(
+          'employee-loop:m01',
+          JSON.stringify({
+            enabled: true,
             storeId: 's-b',
-            ownerPersonId: 'p-zhao',
-          });
-          expect(entries.map((e) => e.amount)).toContain(56000);
-          const leaseRaw = await verify.store.getConfig(CONSUMER_LEASE_KEY);
-          expect(parseLeaseRecord(leaseRaw)?.until).toBeLessThanOrEqual(
-            now().getTime(),
-          );
-        } finally {
-          await verify.close();
-        }
-      },
-      60_000,
-    );
+            memberIds: ['m-zhao'],
+          }),
+        );
+        await bindings.saveBinding({
+          botId: BOT_ID,
+          corpId: CORP_ID,
+          memberId: 'm-zhao',
+          accountId: 'a-zhao',
+          version: 1,
+          active: true,
+        });
+        await updateAccessPolicy(store, {
+          expectedVersion: null,
+          next: buildPolicy(1),
+          actor: 'pg17-e2e',
+          reason: 'init',
+          at: now().toISOString(),
+        });
+      } finally {
+        await openedAdmin.close();
+      }
+
+      const offline = createOfflineWsClient();
+      const imManager = new IMConnectionManager();
+      const groupsMap: Record<string, RegisteredGroup> = {};
+      const wiring = createRuntimeWiringHarness(groupsMap);
+
+      const runtime = await startWeComFrontClawRuntime({
+        env: {
+          FRONT_CLAW_WECOM_ENABLED: '1',
+          FRONT_CLAW_WECOM_BOT_ID: BOT_ID,
+          FRONT_CLAW_WECOM_BOT_SECRET: 'pg17-secret',
+          FRONT_CLAW_DATABASE_URL: cluster.url,
+          FRONT_CLAW_NOTIFY_DISPATCH: '0',
+        },
+        imManager,
+        ...wiring,
+        startMaintenance: false,
+        wecomConnection: { client: offline.client, leaseCheckIntervalMs: 50 },
+        bridgeOptions: { now },
+      });
+      try {
+        expect(runtime).not.toBeNull();
+        expect(runtime!.bridge.driver).toBe('postgres');
+        expect(runtime!.bridge.leaseHeld()).toBe(true);
+
+        offline.emitInboundText({
+          reqId: 'pg-req-1',
+          msgid: 'pg-msg-1',
+          userid: 'm-zhao',
+          content: '12号测试B店\n560（小赵）',
+        });
+        await waitUntil(() =>
+          offline.sent.some((f) => f.headers.req_id === 'pg-req-1'),
+        );
+
+        offline.emitInboundText({
+          reqId: 'pg-req-2',
+          msgid: 'pg-msg-2',
+          userid: 'm-zhao',
+          content: '对',
+        });
+        await waitUntil(() =>
+          offline.sent.some(
+            (f) =>
+              f.headers.req_id === 'pg-req-2' &&
+              JSON.stringify(f.body).includes('已入账'),
+          ),
+        );
+      } finally {
+        await runtime?.close();
+        await imManager.disconnectAll();
+      }
+
+      const verify = await openPerformanceStore(
+        { FRONT_CLAW_DATABASE_URL: cluster.url },
+        { requirePostgres: true },
+      );
+      try {
+        const entries = await verify.store.listEntries({
+          storeId: 's-b',
+          ownerPersonId: 'p-zhao',
+        });
+        expect(entries.map((e) => e.amount)).toContain(56000);
+        const leaseRaw = await verify.store.getConfig(CONSUMER_LEASE_KEY);
+        expect(parseLeaseRecord(leaseRaw)?.until).toBeLessThanOrEqual(
+          now().getTime(),
+        );
+      } finally {
+        await verify.close();
+      }
+    }, 60_000);
   },
 );
 

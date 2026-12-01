@@ -59,6 +59,8 @@ import {
   buildWeComTrainingKnowledgeContext,
   ensureBundledWeComMarketingSkill,
   ensureBundledWeComRoleSkills,
+  sanitizeWeComTrainingOutboundText,
+  stripWeComBrandPrefix,
 } from './wecom-front-claw-skills.js';
 
 export const WECOM_MANAGED_WORKSPACE_JID = 'web:wecom-front-claw';
@@ -337,14 +339,112 @@ export function resolveWeComOutboxReceipt(
   );
 }
 
+export interface WeComManagerSnapshotFacts {
+  readonly businessDay: string;
+  readonly todayYuan: string;
+  readonly todayCount: number;
+  readonly monthYuan: string;
+  readonly monthCount: number;
+}
+
+export function parseWeComManagerSnapshotFacts(
+  readonlyContext: string | undefined,
+): WeComManagerSnapshotFacts | undefined {
+  if (!readonlyContext) return undefined;
+  const dayMatch = /业务日[：:]\s*(\d{4}-\d{2}-\d{2})/.exec(readonlyContext);
+  const todayMatch = /今日已确认业绩[：:]\s*([\d.]+)元（(\d+)笔）/.exec(
+    readonlyContext,
+  );
+  const monthMatch = /本月累计已确认业绩[：:]\s*([\d.]+)元（(\d+)笔）/.exec(
+    readonlyContext,
+  );
+  if (!dayMatch?.[1] || !todayMatch?.[1] || !monthMatch?.[1]) return undefined;
+  return {
+    businessDay: dayMatch[1],
+    todayYuan: todayMatch[1],
+    todayCount: Number(todayMatch[2]),
+    monthYuan: monthMatch[1],
+    monthCount: Number(monthMatch[2]),
+  };
+}
+
+function parseClaimedYuan(numText: string, wanUnit?: string): number | null {
+  const num = Number(numText.replace(/,/g, ''));
+  if (!Number.isFinite(num)) return null;
+  return wanUnit ? num * 10000 : num;
+}
+
+/**
+ * 企微店长复盘发送端跨日防污染兜底：若模型在回复中引用的「今日业绩」或「本月累计业绩」
+ * 与本轮实时快照数字冲突（例如沿用了昨天会话历史中的旧数字），出站前自动置顶本轮权威账本口径校对。
+ */
+export function guardWeComManagerOpsOutboundText(
+  raw: string,
+  facts?: WeComManagerSnapshotFacts,
+): string {
+  const stripped = stripWeComBrandPrefix(raw);
+  if (!facts || stripped.includes('【最新账本口径校对')) return stripped;
+  const expectedToday = Number(facts.todayYuan);
+  const expectedMonth = Number(facts.monthYuan);
+  if (!Number.isFinite(expectedToday) || !Number.isFinite(expectedMonth)) {
+    return stripped;
+  }
+  let hasConflict = false;
+  const todayClaimRe =
+    /(?:今日|今天)(?:的)?(?:已确认)?(?:总)?业绩[：:\s为是达]*([\d,]+(?:\.\d+)?)\s*(万)?\s*元/g;
+  for (const match of stripped.matchAll(todayClaimRe)) {
+    const claimed = parseClaimedYuan(match[1] ?? '', match[2]);
+    if (claimed !== null && Math.abs(claimed - expectedToday) > 0.005) {
+      hasConflict = true;
+      break;
+    }
+  }
+  if (!hasConflict) {
+    const monthClaimRe =
+      /(?:本月|当月)(?:的)?(?:累计)?(?:已确认)?(?:总)?业绩[：:\s为是达]*([\d,]+(?:\.\d+)?)\s*(万)?\s*元/g;
+    for (const match of stripped.matchAll(monthClaimRe)) {
+      const claimed = parseClaimedYuan(match[1] ?? '', match[2]);
+      if (claimed !== null && Math.abs(claimed - expectedMonth) > 0.005) {
+        hasConflict = true;
+        break;
+      }
+    }
+  }
+  if (!hasConflict) return stripped;
+  return [
+    '【最新账本口径校对（以本轮实时快照为准）】',
+    `业务日：${facts.businessDay}｜今日已确认业绩：${facts.todayYuan}元（${facts.todayCount}笔）｜本月累计已确认业绩：${facts.monthYuan}元（${facts.monthCount}笔）`,
+    '（以下复盘建议如引用了历史旧数字，请一律以上述最新账本数字为准）',
+    '',
+    stripped,
+  ].join('\n');
+}
+
 export async function deliverWeComTextViaOutbox(params: {
   readonly imManager: Pick<IMConnectionManager, 'sendMessageWithReceipt'>;
   readonly targetJid: string;
   readonly text: string;
   readonly correlationId: string;
   readonly workspaceJid?: string;
+  readonly managerSnapshot?: WeComManagerSnapshotFacts;
   readonly outbox: Omit<DeliverChannelOutboxInput, 'delivery'>;
 }): Promise<ChannelOutboxDeliveryResult> {
+  const managedRole =
+    params.workspaceJid && isWeComManagedWorkspaceJid(params.workspaceJid)
+      ? inferWeComRoleFromWorkspaceJid(params.workspaceJid)
+      : null;
+  const outboundText =
+    managedRole === 'training'
+      ? sanitizeWeComTrainingOutboundText(params.text)
+      : managedRole === 'manager_ops'
+        ? guardWeComManagerOpsOutboundText(
+            params.text,
+            params.managerSnapshot ??
+              resolveActiveWeComWorkspaceManagerSnapshot(params.workspaceJid),
+          )
+        : managedRole !== null
+          ? stripWeComBrandPrefix(params.text)
+          : params.text;
   let capturedOutcome: WeComOutboxDeliveryOutcome | null = null;
   const startedAt = Date.now();
   const result = await deliverChannelOutboxItem({
@@ -356,7 +456,7 @@ export async function deliverWeComTextViaOutbox(params: {
           runInWeComOutboxContext(() =>
             params.imManager.sendMessageWithReceipt(
               params.targetJid,
-              params.text,
+              outboundText,
               { correlationId: params.correlationId },
             ),
           );
@@ -465,11 +565,26 @@ const activeWorkspaceClockResolvers = new Set<
   (workspaceJid: string) => WeComStoreClockContext | undefined
 >();
 
+const activeWorkspaceManagerSnapshotResolvers = new Set<
+  (workspaceJid: string) => WeComManagerSnapshotFacts | undefined
+>();
+
 export function resolveActiveWeComWorkspaceStoreClock(
   workspaceJid: string | undefined,
 ): WeComStoreClockContext | undefined {
   if (!workspaceJid) return undefined;
   for (const resolver of activeWorkspaceClockResolvers) {
+    const found = resolver(workspaceJid);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+export function resolveActiveWeComWorkspaceManagerSnapshot(
+  workspaceJid: string | undefined,
+): WeComManagerSnapshotFacts | undefined {
+  if (!workspaceJid) return undefined;
+  for (const resolver of activeWorkspaceManagerSnapshotResolvers) {
     const found = resolver(workspaceJid);
     if (found) return found;
   }
@@ -1045,6 +1160,14 @@ export async function startWeComFrontClawRuntime(
     targetWorkspaceJid: string,
   ): WeComStoreClockContext | undefined =>
     workspaceStoreClocks.get(targetWorkspaceJid);
+  const workspaceManagerSnapshots = new Map<
+    string,
+    WeComManagerSnapshotFacts
+  >();
+  const resolveLocalWorkspaceManagerSnapshot = (
+    targetWorkspaceJid: string,
+  ): WeComManagerSnapshotFacts | undefined =>
+    workspaceManagerSnapshots.get(targetWorkspaceJid);
 
   const bridgeOptions: WeComFrontClawBridgeOptions = {
     ...deps.bridgeOptions,
@@ -1160,6 +1283,25 @@ export async function startWeComFrontClawRuntime(
             kind: 'failed',
             replies: [BRIDGE_AGENT_GUARDRAIL_DENIED_REPLY],
           };
+        } else if (
+          outcome.targetRole === 'manager_ops' &&
+          outcome.workspaceJid &&
+          outcome.readonlyContext
+        ) {
+          const parsedSnapshot = parseWeComManagerSnapshotFacts(
+            outcome.readonlyContext,
+          );
+          if (parsedSnapshot) {
+            if (
+              workspaceManagerSnapshots.size >= 512 &&
+              !workspaceManagerSnapshots.has(outcome.workspaceJid)
+            ) {
+              const oldest = workspaceManagerSnapshots.keys().next().value;
+              if (oldest !== undefined)
+                workspaceManagerSnapshots.delete(oldest);
+            }
+            workspaceManagerSnapshots.set(outcome.workspaceJid, parsedSnapshot);
+          }
         }
       }
       const correlationId = event.messageId.trim() || event.reqId;
@@ -1441,6 +1583,7 @@ export async function startWeComFrontClawRuntime(
 
   if (!connected) {
     workspaceStoreClocks.clear();
+    workspaceManagerSnapshots.clear();
     logger.warn(
       { botId, driver: bridge.driver, leaseHeld: bridge.leaseHeld() },
       'WeCom channel failed to connect; closing Front Claw bridge',
@@ -1491,6 +1634,9 @@ export async function startWeComFrontClawRuntime(
   );
 
   activeWorkspaceClockResolvers.add(resolveLocalWorkspaceStoreClock);
+  activeWorkspaceManagerSnapshotResolvers.add(
+    resolveLocalWorkspaceManagerSnapshot,
+  );
 
   let closing = false;
   return {
@@ -1510,7 +1656,11 @@ export async function startWeComFrontClawRuntime(
       if (closing) return;
       closing = true;
       activeWorkspaceClockResolvers.delete(resolveLocalWorkspaceStoreClock);
+      activeWorkspaceManagerSnapshotResolvers.delete(
+        resolveLocalWorkspaceManagerSnapshot,
+      );
       workspaceStoreClocks.clear();
+      workspaceManagerSnapshots.clear();
       bridge.stopNotificationDispatch();
       await bridge.close();
     },

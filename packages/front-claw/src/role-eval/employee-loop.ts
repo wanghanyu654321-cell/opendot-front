@@ -71,10 +71,18 @@ export interface EmployeeMessage {
   modelClassification?: ModelClassification;
   /** Issue #21（路线 A）：统一分诊层产出的唯一业务决定；存在时循环直接消费，不再二次覆盖意图。 */
   triageDecision?: TriageDecision;
+  /** 服务端内部待查请求关联（用户不可见）：上一条店务操作超时/异常时，无参数「入账结果」先核对本次请求，严禁误把上一笔旧入账当成本笔成功。 */
+  pendingCheckRequestId?: string;
 }
 /** 仅入口内部使用：新消息已完成挂起位迁移，才可启动后续非店务工作。 */
 export type PreflightReply = string | { text: string; kind: 'ask' | 'reply'; markInterleaved?: boolean };
-export type EmployeeLoopResult = HandleResult & { newMessagePrepared?: boolean; expiredReminder?: string };
+export type EmployeeLoopResult = HandleResult & {
+  newMessagePrepared?: boolean;
+  expiredReminder?: string;
+  unknownResultRef?: string;
+  mutatedOrSettled?: boolean;
+  resolvedUnknownCheck?: boolean;
+};
 type Access = NonNullable<HandleResult['access']>;
 interface Tag { access?: Access }
 /** R3：消费租约已不属于本实例时的结果（适配器不会把它发出去）。 */
@@ -120,6 +128,20 @@ function reminderState(notice: Notification): string {
 const dupKey = (item: { ownerPersonId: string; amount: number; customer: string | null; note: string }) => JSON.stringify([item.ownerPersonId, item.amount, item.customer, item.note]);
 const AMBIGUOUS_RECENT = '“刚才那笔”对应的入账不唯一（同一时刻有多批），无法确定，没有写入；请查「入账结果」后找店长更正。';
 const CONFLICT = '对象在你确认前已被改动（可能别人刚改过或刚入账），这次没有写入，请重新发起。';
+export const UNKNOWN_OPERATION_NOT_FOUND =
+  '上一条超时或异常的操作没有查到对应草稿或入账记录（未入账），请勿误认为上一笔已入账；如需办理请重新发送，或发「我的进度」核对已入账明细。';
+/** 兼容升级前落库的旧版 finalReply：对外展示时剥离历史英文前缀与 64 位操作号，不改底层账目与审计。 */
+function sanitizeStoredFinalReply(reply: string): string {
+  return reply
+    .replace(/^Front Claw[：:]\s*/gm, '')
+    .replace(/^Front Claw\s+/gm, '')
+    .replace(/([。；;]?)[，,\s]*操作号\s*[0-9a-f]{64}[。.]?/gi, (_, p: string) => p || '。')
+    .replace(/请查「入账结果\s+[0-9a-f]{64}」/gi, '请发「入账结果」查询')
+    .replace(/「入账结果\s+[0-9a-f]{64}」/gi, '「入账结果」')
+    .replace(/\s*[0-9a-f]{64}/gi, '')
+    .replace(/。{2,}/g, '。')
+    .trim();
+}
 export const NO_DRAFT = '当前没有待确认的草稿，请先发报单内容或预约信息。';
 /** D143：过期草稿回「对」的固定回复；请重新报，未入账。 */
 export const DRAFT_EXPIRED_REREPORT = '这笔已过期，请重新报。（未入账）';
@@ -265,6 +287,16 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
   /** R3（A-P1-1）：本条消息的全部消费者写入都经这里（带 M07 epoch）。 */
   const writesFor = (input?: EmployeeMessage) => consumerWrites(store, input?.fence, () => now().getTime());
   const appointmentTimeWrites = new Map<string, Promise<'saved' | 'superseded' | 'cancelled'>>();
+  const unknownOpBySession = new Map<string, string>();
+  let unknownSeq = 0;
+  const rememberUnknownOp = (key: string, ref: string) => {
+    if (!ref) return;
+    if (unknownOpBySession.size >= 512 && !unknownOpBySession.has(key)) {
+      const oldest = unknownOpBySession.keys().next().value;
+      if (oldest !== undefined) unknownOpBySession.delete(oldest);
+    }
+    unknownOpBySession.set(key, ref);
+  };
   const tools = createAssistantTools({ store, now, cutoff, timeZone });
   const policyMode = options.accessPolicy === true;
   const platform = options.platformCapabilities;
@@ -363,7 +395,10 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
   }
   function resultText(draft: Draft): string {
     const payload = draft.payload;
-    if (draft.status === 'confirmed') return meta(draft)?.finalReply ?? '已入账，可查本人进度。';
+    if (draft.status === 'confirmed') {
+      const stored = meta(draft)?.finalReply;
+      return stored ? sanitizeStoredFinalReply(stored) : '已入账，可查本人进度。';
+    }
     if (draft.status === 'void') {
       if ('outcome' in payload && payload.outcome === 'conflict') return CONFLICT;
       if (payload.type === 'appointment' && payload.outcome === 'duplicate') return '同样的预约已经登记过（另一条消息先确认了），这次没有重复登记。发「我的预约」可查预约号。';
@@ -1057,6 +1092,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       readAsk?: (key: string) => Promise<string | null | undefined>;
       setExpiredReminder?: (reminder: string) => void;
       setOperation?: (id: string, settled: boolean) => void;
+      markResolvedUnknownCheck?: () => void;
     },
   ): Promise<string> {
     const memberId = input.memberId;
@@ -1345,7 +1381,37 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           hooks?.setOperation?.(latest.entryId, true);
           return `你最近一笔已入账记录为 ${latest.businessDay} ${latest.customerName ?? '未留名'} ${formatAmount(latest.amount)}元（归属 ${latest.ownerName}）。`;
         }
-        // latest_operation（保持「入账结果」既有语义，可展示 pending/void/confirmed 草稿）
+        // latest_operation（保持「入账结果」既有语义；若存在未决的超时/异常操作关联，优先核对该次请求，严禁把上一笔旧入账误当成本笔成功）
+        const pendingCheckRef = input.pendingCheckRequestId ?? unknownOpBySession.get(`${actor.memberId}:${input.sessionId ?? ''}`);
+        if (pendingCheckRef) {
+          const current = await actorFor(memberId);
+          if (!current || current.personId !== actor.personId || current.storeId !== actor.storeId) return DENIED;
+          if (!await can(current, 'progress_self', actor.storeId)) return ACCESS_DENIED;
+          const matched = drafts.find(d => d.draftId === pendingCheckRef || meta(d)?.messageId === pendingCheckRef || meta(d)?.actionMessageId === pendingCheckRef);
+          if (matched) {
+            if (!owned(matched, current, input)) return DENIED;
+            if (matched.status === 'pending' && matched.payload.type === 'correction' && matched.payload.awaitingPick) {
+              if (!await draftAllowed(current, matched)) return ACCESS_DENIED;
+              tag.access = { ...needs(matched), additionalCapability: 'progress_self' };
+            } else {
+              tag.access = { capability: 'progress_self', storeIds: [actor.storeId] };
+            }
+            hooks?.setOperation?.(matched.draftId, matched.status === 'confirmed');
+            hooks?.setExpiredReminder?.(expiredSlot.expiredReminder);
+            const expired = matched.status === 'pending' && pendingExpired(matched.expiresAt, now());
+            if (matched.status === 'confirmed' || matched.status === 'void' || expired) {
+              hooks?.markResolvedUnknownCheck?.();
+            }
+            return expired ? resultText({ ...matched, status: 'void' }) : resultText(matched);
+          }
+          tag.access = { capability: 'progress_self', storeIds: [actor.storeId] };
+          hooks?.setExpiredReminder?.(expiredSlot.expiredReminder);
+          const activePending = drafts.find(d => d.status === 'pending' && !pendingExpired(d.expiresAt, now()));
+          if (activePending) {
+            return `上一条超时或异常的操作未生效（未入账），当前待确认草稿仍在：\n${resultText(activePending)}`;
+          }
+          return UNKNOWN_OPERATION_NOT_FOUND;
+        }
         const found = drafts.at(-1);
         if (!found) {
           hooks?.setExpiredReminder?.(expiredSlot.expiredReminder);
@@ -1379,6 +1445,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       readAsk?: (key: string) => Promise<string | null | undefined>;
       setExpiredReminder?: (reminder: string) => void;
       setOperation?: (id: string, settled: boolean) => void;
+      markResolvedUnknownCheck?: () => void;
     },
   ): Promise<string> {
     const day = businessDate(now(), cutoff, timeZone);
@@ -1442,6 +1509,9 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
     let outcome: EmployeeTrace['outcome'] = 'reply';
     let ledgerSettled = false;
     let newMessagePrepared = false;
+    let resolvedUnknownCheck = false;
+    let isReadQueryReply = false;
+    const sessionUnknownKey = `${input.memberId}:${input.sessionId ?? ''}`;
     const tag: Tag = {};
     const active = () => !input.signal?.aborted && performance.now() < (input.deadline ?? Infinity);
     let abandonedPendingReminder = '';
@@ -1510,8 +1580,10 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
         readAsk,
         setExpiredReminder: (reminder: string) => { expiredPendingReminder = reminder; readExpiredHandled = true; },
         setOperation: (id: string, settled: boolean) => { operationId = id; ledgerSettled = settled; },
+        markResolvedUnknownCheck: () => { resolvedUnknownCheck = true; },
       };
       const finalizeReadQuery = async (spec: ReadQuerySpec | undefined, reply: string): Promise<string> => {
+        isReadQueryReply = true;
         if (
           readExpiredHandled
           || spec?.kind === 'identity'
@@ -1698,7 +1770,34 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       if (appointmentAnswer !== undefined) return appointmentAnswer;
       const query = /^入账结果(?:\s+(\S+))?$/.exec(text);
       if (query) {
+        isReadQueryReply = true;
         const ref = query[1];
+        const pendingCheckRef = !ref ? (input.pendingCheckRequestId ?? unknownOpBySession.get(sessionUnknownKey)) : undefined;
+        if (pendingCheckRef) {
+          const current = await actorFor(input.memberId);
+          if (!current || !same(current)) return DENIED;
+          if (!await can(current, 'progress_self')) return ACCESS_DENIED;
+          const matched = drafts.find(d => d.draftId === pendingCheckRef || meta(d)?.messageId === pendingCheckRef || meta(d)?.actionMessageId === pendingCheckRef);
+          if (matched) {
+            if (!owned(matched, current, input)) return DENIED;
+            if (matched.status === 'pending' && matched.payload.type === 'correction' && matched.payload.awaitingPick) {
+              if (!await draftAllowed(current, matched)) return ACCESS_DENIED;
+              tag.access = { ...needs(matched), additionalCapability: 'progress_self' };
+            } else {
+              tag.access = { capability: 'progress_self', storeIds: [actor.storeId] };
+            }
+            operationId = matched.draftId; ledgerSettled = matched.status === 'confirmed';
+            const expired = readonly && matched.status === 'pending' && pendingExpired(matched.expiresAt, now());
+            if (matched.status === 'confirmed' || matched.status === 'void' || expired) resolvedUnknownCheck = true;
+            return expired ? resultText({ ...matched, status: 'void' }) : resultText(matched);
+          }
+          tag.access = { capability: 'progress_self', storeIds: [actor.storeId] };
+          const activePending = drafts.find(d => d.status === 'pending' && !pendingExpired(d.expiresAt, now()));
+          if (activePending) {
+            return `上一条超时或异常的操作未生效（未入账），当前待确认草稿仍在：\n${resultText(activePending)}`;
+          }
+          return UNKNOWN_OPERATION_NOT_FOUND;
+        }
         const found = ref ? drafts.find(d => d.draftId === ref || meta(d)?.messageId === ref || meta(d)?.actionMessageId === ref) : drafts.at(-1);
         if (!found) return '没有可查的本人操作结果。';
         const current = await actorFor(input.memberId);
@@ -2106,7 +2205,7 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       }
       // R8：标准行先走同一份语法（D125）。否定/小额小数追问（D122/D123），非今天拒（D124）。
       const explicitStdLine = stripExplicitStandardRowLabel(text);
-      const oralProjectLine = explicitStdLine ? null : oralProjectReportLine(text);
+      const oralProjectLine = explicitStdLine ? null : oralProjectReportLine(text, today);
       const normalizedReportLine = explicitStdLine ?? oralProjectLine;
       const stdInput = normalizedReportLine ?? text;
       const std = tryStandardReport(stdInput, today);
@@ -2483,7 +2582,22 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
       text = '账本暂不可用，结果未知；请发「入账结果」查询原操作，不要另报一笔。';
       }
     }
-    if (outcome === 'unavailable') auditDecision('unknown');
+    const mutatedOrSettled = outcome === 'reply' && !isReadQueryReply && (
+      ledgerSettled
+      || response.occupiesPending
+      || text === '这张本人草稿已取消，没有入账。'
+      || text === '这张草稿已取消，没有写入。'
+    );
+    let unknownResultRef: string | undefined;
+    if (outcome === 'unavailable') {
+      auditDecision('unknown');
+      if (!isReadQueryReply) {
+        unknownResultRef = input.messageId || operationId || `unknown-${++unknownSeq}`;
+        rememberUnknownOp(sessionUnknownKey, unknownResultRef);
+      }
+    } else if (mutatedOrSettled || resolvedUnknownCheck) {
+      unknownOpBySession.delete(sessionUnknownKey);
+    }
     if (isConfirmCommand(input.text.trim()) && text === DRAFT_EXPIRED_REREPORT) expiredPendingReminder = '';
     if (abandonedPendingReminder) text = `${abandonedPendingReminder}\n${text}`;
     if (pendingReminder) text += `\n${pendingReminder}`;
@@ -2493,6 +2607,9 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
     onOutbound?.(text);
     return { entry: 'unified', replies: [text], modelCalled: false, ...(newMessagePrepared ? { newMessagePrepared: true } : {}),
       ...(expiredPendingReminder ? { expiredReminder: expiredPendingReminder } : {}),
+      ...(unknownResultRef ? { unknownResultRef } : {}),
+      ...(mutatedOrSettled ? { mutatedOrSettled: true } : {}),
+      ...(resolvedUnknownCheck ? { resolvedUnknownCheck: true } : {}),
       ...(ledgerSettled ? { ledgerSettled: true } : {}), access: tag.access ?? { capability: null, storeIds: [] } };
   };
 }

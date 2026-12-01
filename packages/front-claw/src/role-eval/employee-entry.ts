@@ -107,8 +107,35 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
   const router = { ...options.router };
   const passthroughMarketing = router.passthroughMarketing === true;
   const triageMode: TriageMode = router.triageMode ?? resolveTriageMode();
-  type EntryWorkResult = WorkResult & { pass?: true; softRole?: TriageSoftRole; triageAudit?: TriageAuditInfo; expiredReminder?: string; actor?: Person };
-  type EntryTerminal = import('./request-budget.js').Terminal & { pass?: true; softRole?: TriageSoftRole; triageAudit?: TriageAuditInfo; expiredReminder?: string; actor?: Person };
+  type EntryWorkResult = WorkResult & {
+    pass?: true;
+    softRole?: TriageSoftRole;
+    triageAudit?: TriageAuditInfo;
+    expiredReminder?: string;
+    actor?: Person;
+    unknownResultRef?: string;
+    mutatedOrSettled?: boolean;
+    resolvedUnknownCheck?: boolean;
+  };
+  type EntryTerminal = import('./request-budget.js').Terminal & {
+    pass?: true;
+    softRole?: TriageSoftRole;
+    triageAudit?: TriageAuditInfo;
+    expiredReminder?: string;
+    actor?: Person;
+    unknownResultRef?: string;
+    mutatedOrSettled?: boolean;
+    resolvedUnknownCheck?: boolean;
+  };
+  const unknownStoreRequests = new Map<string, string>();
+  const rememberUnknownStoreRequest = (key: string, ref: string) => {
+    if (!ref) return;
+    if (unknownStoreRequests.size >= 512 && !unknownStoreRequests.has(key)) {
+      const oldest = unknownStoreRequests.keys().next().value;
+      if (oldest !== undefined) unknownStoreRequests.delete(oldest);
+    }
+    unknownStoreRequests.set(key, ref);
+  };
   const modelRuntime = router.modelClassify ? { mode: 'stub' as const, timeoutMs: 8000 } : loadModelRuntimeConfig(router.modelConfig);
   const modelClassifier = router.modelClassify ?? createModelClassifier(modelRuntime);
   const modelClassifyTimeoutMs = router.modelClassifyTimeoutMs ?? modelRuntime.timeoutMs;
@@ -190,7 +217,13 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
     let modelCalled = false;
     let gateReason = 'not_applicable', modelMs = 0, errorCategory = 'none', modelAttempted = false;
     let triageAudit: TriageAuditInfo | undefined;
-    input = { ...input, onGate: reason => { gateReason = reason.split(':')[0]!; } };
+    const unknownKey = `${input.memberId}:${input.sessionId ?? ''}`;
+    const pendingCheckRef = unknownStoreRequests.get(unknownKey);
+    input = {
+      ...input,
+      ...(pendingCheckRef ? { pendingCheckRequestId: pendingCheckRef } : {}),
+      onGate: reason => { gateReason = reason.split(':')[0]!; },
+    };
     const run = await budget.run(requestId, fingerprint, { signal: input.signal, deadline: input.deadline }, async child => {
       await pendingArrival;
       if (child.signal.aborted || performance.now() >= child.deadline) throw Error('arrival_cancelled');
@@ -245,6 +278,9 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
           return {
             reply: handled.replies.join('\n'),
             ...(handled.ledgerSettled ? { ledgerSettled: true } : {}),
+            ...(handled.unknownResultRef ? { unknownResultRef: handled.unknownResultRef } : {}),
+            ...(handled.mutatedOrSettled ? { mutatedOrSettled: true } : {}),
+            ...(handled.resolvedUnknownCheck ? { resolvedUnknownCheck: true } : {}),
             target: 'store',
             ...(handled.access ? { access: handled.access } : {}),
             triageAudit,
@@ -255,6 +291,9 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
           const handled = await loop({ ...input, signal: child.signal, deadline: child.deadline, triageDecision: td });
           return {
             reply: handled.replies.join('\n'),
+            ...(handled.unknownResultRef ? { unknownResultRef: handled.unknownResultRef } : {}),
+            ...(handled.mutatedOrSettled ? { mutatedOrSettled: true } : {}),
+            ...(handled.resolvedUnknownCheck ? { resolvedUnknownCheck: true } : {}),
             target: 'store',
             ...(handled.access ? { access: handled.access } : {}),
             triageAudit,
@@ -341,7 +380,7 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
           : 'correction' as const;
         decision = { target: 'store', label: writeLabel, intents: [writeLabel] };
         const normalizedReportForGate = td.writeKind === 'report'
-          ? (stripExplicitStandardRowLabel(input.text) ?? oralProjectReportLine(input.text) ?? input.text)
+          ? (stripExplicitStandardRowLabel(input.text) ?? oralProjectReportLine(input.text, today) ?? input.text)
           : input.text;
         const impurity = td.writeKind === 'report' ? textLevelImpurity(normalizedReportForGate, today) : null;
         if (!impurity) {
@@ -365,6 +404,9 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
         return {
           reply: handled.replies.join('\n'),
           ...(handled.ledgerSettled ? { ledgerSettled: true } : {}),
+          ...(handled.unknownResultRef ? { unknownResultRef: handled.unknownResultRef } : {}),
+          ...(handled.mutatedOrSettled ? { mutatedOrSettled: true } : {}),
+          ...(handled.resolvedUnknownCheck ? { resolvedUnknownCheck: true } : {}),
           target: 'store',
           ...(handled.access ? { access: handled.access } : {}),
           triageAudit,
@@ -520,7 +562,7 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
         });
       }
       {
-        const normalizedForGate = stripExplicitStandardRowLabel(input.text) ?? oralProjectReportLine(input.text) ?? input.text;
+        const normalizedForGate = stripExplicitStandardRowLabel(input.text) ?? oralProjectReportLine(input.text, today) ?? input.text;
         const impurity = textLevelImpurity(normalizedForGate, today);
         if (impurity) {
           triageAudit = { triageVersion: triageMode, routeLayer: 'rule_fallback', finalIntent: 'write:report' };
@@ -549,7 +591,7 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
       if (decision.target === 'store' && decision.label !== 'followup' && decision.label !== 'appointment') {
         const explicitStd = stripExplicitStandardRowLabel(input.text);
         const completeReport = explicitStd !== null
-          || oralProjectReportLine(input.text) !== null
+          || oralProjectReportLine(input.text, today) !== null
           || extractReport(input.text).status === 'complete' || isStandardAmountLine(input.text)
           || parseReportText(input.text, today).status === 'complete'
           || parseLooseReport(input.text, today).status === 'complete';
@@ -609,7 +651,16 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
             const refused = await refusalFor(input.memberId, input.text);
             if (refused) return { reply: refused, triageAudit };
           }
-          return { reply: handled.replies.join('\n'), ...(handled.ledgerSettled ? { ledgerSettled: true } : {}), target: 'store', ...(handled.access ? { access: handled.access } : {}), triageAudit };
+          return {
+            reply: handled.replies.join('\n'),
+            ...(handled.ledgerSettled ? { ledgerSettled: true } : {}),
+            ...(handled.unknownResultRef ? { unknownResultRef: handled.unknownResultRef } : {}),
+            ...(handled.mutatedOrSettled ? { mutatedOrSettled: true } : {}),
+            ...(handled.resolvedUnknownCheck ? { resolvedUnknownCheck: true } : {}),
+            target: 'store',
+            ...(handled.access ? { access: handled.access } : {}),
+            triageAudit,
+          };
         }
         case 'chitchat': return executeTriageDecision({ kind: 'chitchat', source: 'rule_fallback' });
         case 'marketing-unavailable': return preflightResponse(MARKETING_UNAVAILABLE);
@@ -642,6 +693,16 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
     }));
     const { duplicate } = run;
     let terminal = run.terminal as EntryTerminal;
+    // 维护不可见的待查请求关联（纯内存、零 DB 写入）：本条店务操作超时/异常时记下 requestId，
+    // 后续无参数「入账结果」先按该请求核对，防止把更早一笔已入账当成本笔成功；新操作写账/取消或确认核清后自动解除。
+    const isReadOnlyStoreQuery = decision.label === 'progress' || decision.label === 'result' || decision.label === 'summary';
+    if (decision.target === 'store') {
+      if ((terminal.state !== 'completed' || terminal.unknownResultRef) && !isReadOnlyStoreQuery) {
+        rememberUnknownStoreRequest(unknownKey, terminal.unknownResultRef ?? requestId);
+      } else if ((!isReadOnlyStoreQuery && terminal.mutatedOrSettled) || terminal.resolvedUnknownCheck) {
+        unknownStoreRequests.delete(unknownKey);
+      }
+    }
     // R1（M03-04）：去重不等于授权。已完成结果被重复命中时，按当前权限复核原回复依赖的能力；不过则改回拒绝。
     if (duplicate && terminal.state === 'completed' && (terminal.target === 'store' || terminal.target === 'marketing') &&
       !await stillAllowed(input.memberId, terminal.access ?? { capability: null, storeIds: [] }).catch(() => false)) {

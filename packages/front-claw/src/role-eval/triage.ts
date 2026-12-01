@@ -261,7 +261,7 @@ export function tryFastPathTriage(
     }
     const explicitStd = stripExplicitStandardRowLabel(trimmed);
     const strippedReport = explicitStd ?? trimmed.replace(/^报数\s*/, '');
-    const oral = oralProjectReportLine(trimmed);
+    const oral = oralProjectReportLine(trimmed, options.businessDay);
     const strictComplete = parseReportText(strippedReport, options.businessDay).status === 'complete';
     const simpleLooseComplete = !/[，,。；;！!]/.test(strippedReport)
       && !nonClosingReportReason(trimmed)

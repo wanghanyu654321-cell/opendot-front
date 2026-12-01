@@ -18,7 +18,13 @@ import {
   ensureBundledWeComMarketingSkill,
   ensureBundledWeComRoleSkills,
   getBundledFrontClawSkillsRoot,
+  sanitizeWeComTrainingOutboundText,
+  stripWeComBrandPrefix,
 } from '../src/wecom-front-claw-skills.js';
+import {
+  guardWeComManagerOpsOutboundText,
+  parseWeComManagerSnapshotFacts,
+} from '../src/wecom-front-claw-runtime.js';
 
 let tempRoot: string;
 const roles = {
@@ -610,7 +616,12 @@ describe('WeCom Front Claw bundled training knowledge', () => {
       expect(doc.publicCourseTitle).not.toContain('明正言顺');
     }
 
-    for (const query of ['落地会 利润', '家访 学员', '知识库 作战地图', '大单客户']) {
+    for (const query of [
+      '落地会 利润',
+      '家访 学员',
+      '知识库 作战地图',
+      '大单客户',
+    ]) {
       const result = buildWeComTrainingKnowledgeContext({ query });
       expect(result.status).toBe('matched');
       expect(result.matchedSections.length).toBeGreaterThan(0);
@@ -656,5 +667,62 @@ describe('WeCom Front Claw bundled training knowledge', () => {
     expect(runtimeSource).toContain(
       '一律以本轮宿主注入的实时只读快照为唯一事实源',
     );
+  });
+
+  test('outbound sanitizers scrub leaked .md/line numbers/external orgs in training replies and guard cross-day manager_ops snapshot conflicts', () => {
+    const leaked =
+      'Front Claw：参考 线上家访学员精准判断宝典_完整详尽版.md（L97-106）和 assets/front-claw-training/爱美云.md#L12-L30，以及 博越医疗、明正言顺、张家界skin美肌 案例（' +
+      'f'.repeat(64) +
+      '）：家访五步法第一步先破冰。';
+    const cleaned = sanitizeWeComTrainingOutboundText(leaked);
+    expect(cleaned).toContain('家访五步法第一步先破冰');
+    expect(cleaned).not.toMatch(/\.md\b/i);
+    expect(cleaned).not.toMatch(/\bL\d+-L?\d+\b/i);
+    expect(cleaned).not.toMatch(/[0-9a-f]{64}/i);
+    expect(cleaned).not.toMatch(/Front Claw/i);
+    expect(cleaned).not.toContain('博越医疗');
+    expect(cleaned).not.toContain('爱美云');
+    expect(cleaned).not.toContain('明正言顺');
+    expect(cleaned).not.toContain('张家界skin美肌');
+
+    expect(stripWeComBrandPrefix('Front Claw：已为您生成活动方案')).toBe(
+      '已为您生成活动方案',
+    );
+
+    const snapshotText = [
+      '【本店只读经营快照（供复盘参考，严禁声称可改账）】',
+      '当前当地时间：2026-11-29 10:00（Asia/Shanghai）',
+      '业务日：2026-11-29',
+      '今日已确认业绩：280元（1笔）',
+      '本月累计已确认业绩：1280元（2笔）',
+      '口径硬约束：门店今日与本月业绩数字一律以本轮快照为准，若与历史聊天中的旧数字不一致，严禁沿用旧数字。',
+    ].join('\n');
+    const facts = parseWeComManagerSnapshotFacts(snapshotText);
+    expect(facts).toEqual({
+      businessDay: '2026-11-29',
+      todayYuan: '280',
+      todayCount: 1,
+      monthYuan: '1280',
+      monthCount: 2,
+    });
+
+    // 模型若沿用昨天旧数字导致与今日快照冲突，自动置顶权威口径校对
+    const conflicted = guardWeComManagerOpsOutboundText(
+      'Front Claw：今日已确认业绩为 1000元，建议重点抓新客转化。',
+      facts,
+    );
+    expect(conflicted).not.toMatch(/Front Claw/i);
+    expect(conflicted).toContain('【最新账本口径校对（以本轮实时快照为准）】');
+    expect(conflicted).toContain('业务日：2026-11-29');
+    expect(conflicted).toContain('今日已确认业绩：280元（1笔）');
+    expect(conflicted).toContain('本月累计已确认业绩：1280元（2笔）');
+
+    // 模型准确引用今日与本月口径、并正常对比昨日数字时，不误报冲突
+    const accurate = guardWeComManagerOpsOutboundText(
+      '昨日业绩 1000元，今日已确认业绩 280元，本月累计业绩 1280元，建议晚间加强老客邀约。',
+      facts,
+    );
+    expect(accurate).not.toContain('【最新账本口径校对');
+    expect(accurate).toContain('今日已确认业绩 280元');
   });
 });

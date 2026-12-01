@@ -412,15 +412,14 @@ interface BundledTrainingDocument {
   readonly redactExcerptLines?: ReadonlyArray<readonly [number, number]>;
 }
 
-const TRAINING_PUBLIC_ORG_REDACTIONS: ReadonlyArray<
-  readonly [RegExp, string]
-> = [
-  [/博越医疗/g, '某案例医疗机构'],
-  [/张家界\s*skin\s*美肌/gi, '某案例美业门店'],
-  [/明正言顺知识库/g, '内部培训知识库'],
-  [/明正言顺/g, '内部培训体系'],
-  [/爱美云/g, '内部培训资料库'],
-];
+const TRAINING_PUBLIC_ORG_REDACTIONS: ReadonlyArray<readonly [RegExp, string]> =
+  [
+    [/博越医疗/g, '某案例医疗机构'],
+    [/张家界\s*skin\s*美肌/gi, '某案例美业门店'],
+    [/明正言顺知识库/g, '内部培训知识库'],
+    [/明正言顺/g, '内部培训体系'],
+    [/爱美云/g, '内部培训资料库'],
+  ];
 
 function sanitizeTrainingPublicText(raw: string): string {
   let sanitized = raw;
@@ -432,6 +431,39 @@ function sanitizeTrainingPublicText(raw: string): string {
     .replace(/\bL\d+-\d+\b/g, '')
     .replace(/[^\s`"'《》（()）[\]]+\.md\b/gi, '[内部课程讲义]');
   return sanitized.trim();
+}
+
+/** 去掉面向企微用户的内部英文品牌前缀，保留正文。 */
+export function stripWeComBrandPrefix(raw: string): string {
+  return raw
+    .replace(/^Front Claw[：:]\s*/gm, '')
+    .replace(/^Front Claw\s+/gm, '');
+}
+
+/**
+ * 企微培训岗位发送端兜底脱敏：即使模型在最终回复中复述或幻觉出 .md 原始文件名、
+ * Lxx-Lyy 行号、64 位哈希、Front Claw 前缀或未脱敏外部案例机构原名，出站前仍确定性剥离。
+ */
+export function sanitizeWeComTrainingOutboundText(raw: string): string {
+  let sanitized = stripWeComBrandPrefix(raw);
+  for (const [pattern, replacement] of TRAINING_PUBLIC_ORG_REDACTIONS) {
+    sanitized = sanitized.replace(pattern, replacement);
+  }
+  sanitized = sanitized
+    .replace(
+      /来源文件[：:\s]*[^\s，,。；;（()）[\]]+\.md(?::L\d+-L?\d+|#L\d+-L?\d+)?/gi,
+      '参考课程',
+    )
+    .replace(/[a-f0-9]{64}(?::L\d+-L?\d+)?/gi, '')
+    .replace(/[（(]\s*L\d+-L?\d+\s*[）)]/gi, '')
+    .replace(/(?:[:#]\s*)?\bL\d+-L?\d+\b/gi, '')
+    .replace(/[^\s`"'《》（()）[\]：:，,。；;]+\.md\b/gi, '内部培训课程')
+    .replace(/[（(]\s*[）)]/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+  return (
+    sanitized || '已为你整理相关培训要点，如需进一步演练请继续说明具体场景。'
+  );
 }
 
 interface WeComTrainingSection {

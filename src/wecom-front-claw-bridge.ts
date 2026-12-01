@@ -2127,6 +2127,7 @@ export async function createWeComFrontClawBridge(
       `业务日：${today}`,
       `今日已确认业绩：${mods.money.formatYuan(todayAmount)}元（${todayCount}笔）`,
       `本月累计已确认业绩：${mods.money.formatYuan(monthAmount)}元（${monthCount}笔）`,
+      '口径硬约束：门店今日与本月业绩数字一律以本轮快照为准，若与历史聊天中的旧数字不一致，严禁沿用旧数字。',
     ].join('\n');
   }
 

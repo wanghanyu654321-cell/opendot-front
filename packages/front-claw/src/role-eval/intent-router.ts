@@ -4,7 +4,8 @@ import { parseCorrectionCommand, parseCorrectionPick, parseTargetCommand } from 
 import { ambiguityOf, extractReport, HONORIFIC, type UnclearReason } from './report-extract.js';
 import { clarifyQuestion } from './clarify.js';
 import { compoundHead, compoundTail, courtesyKind, isSelfProgressQuery, isStorePerfQuery, isVent } from './scope-refusal.js';
-import { classifyStandardRemark, applyStandardDecimalPolicy, hasUnnegatedNonToday } from './standard-line.js';
+import { classifyStandardRemark, applyStandardDecimalPolicy, hasUnnegatedNonToday, NOT_CUSTOMER_NAME } from './standard-line.js';
+import { matchesCustomerNameStructure } from './customer-name-policy.js';
 import { projectNamesForStore } from './remark-whitelist.js';
 import { nonClosingReportReason } from './report-extract.js';
 
@@ -56,15 +57,29 @@ const ORAL_DISALLOWED_CLAUSE = /[，,。；;！？?!\n]|然后|顺便|顺带|另
 const ORAL_NON_TODAY = /昨天|昨儿|昨日|昨晚|前天|前儿|大前天|明天|明日|明儿|后天|大后天|上周|上星期|上个?月|下周|下星期|\d{1,2}月\d{1,2}[日号]|20\d{2}[-/年]\d{1,2}/;
 const ORAL_AMOUNT_PART = String.raw`(\d+(?:\.\d{1,2})?[ \t]*(?:[kKwW千万])?[ \t]*(?:元整|块整|块钱|元|块)?)`;
 const ORAL_BRACKET_PART = String.raw`([（(][^（）()]{1,16}[）)])`;
+const ORAL_VERB_PART = String.raw`(?:(?:刚刚?|刚才)?(?:过来|来)?(?:做了个|做了一个|做了一次|做完了|做完|做了|做个|做过|做的|做|消费了|消费|买了个|买了|开了个|开了|办了个|办了|付了|收了|花了|结了|刷了|交了))`;
 const ORAL_LEAD_PREFIX = /^(?:(?:请)?(?:帮我|给我)?(?:记一?下|报一?下|记上|记|报)[ \t]*)?(?:(?:今天|今日|刚才|刚刚|刚)[ \t]*)?(?:给|帮|为)?[ \t]*/;
+const ORAL_HONORIFIC_CUSTOMER = String.raw`([\u4e00-\u9fa5](?:${HONORIFIC}))`;
 const ORAL_PROJECT_BEFORE_AMOUNT = new RegExp(
-  `^([\\u4e00-\\u9fa5](?:${HONORIFIC}))[ \\t]*(?:(?:今天|今日)[ \\t]*)?(?:(?:刚刚?|刚才)?(?:做了|做个|做了一次|做过|做的|做|消费了|消费|买了|开了|办了)[ \\t]*)?([\\u4e00-\\u9fa5]{2,32})[ \\t]*(?:花了|收了|付了|一共|共)?[ \\t]*${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?$`,
+  `^${ORAL_HONORIFIC_CUSTOMER}[ \\t]*(?:(?:今天|今日)[ \\t]*)?(?:${ORAL_VERB_PART}[ \\t]*)?([\\u4e00-\\u9fa5]{2,32})[ \\t]*(?:花了|收了|付了|一共|共)?[ \\t]*${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?$`,
 );
 const ORAL_AMOUNT_BEFORE_PROJECT = new RegExp(
-  `^([\\u4e00-\\u9fa5](?:${HONORIFIC}))[ \\t]*(?:(?:今天|今日)[ \\t]*)?(?:(?:刚刚?|刚才)?(?:做了|做个|做了一次|做过|消费了|消费|买了|开了|办了|付了|收了)[ \\t]*)${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?[ \\t]*([\\u4e00-\\u9fa5]{2,32})$`,
+  `^${ORAL_HONORIFIC_CUSTOMER}[ \\t]*(?:(?:今天|今日)[ \\t]*)?(?:${ORAL_VERB_PART}[ \\t]*)?${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?[ \\t]*(?:(?:做的|做了|做|的)[ \\t]*)?([\\u4e00-\\u9fa5]{2,32})$`,
+);
+const ORAL_AMOUNT_ONLY = new RegExp(
+  `^${ORAL_HONORIFIC_CUSTOMER}[ \\t]*(?:(?:今天|今日|刚才|刚刚|刚)[ \\t]*)?(?:${ORAL_VERB_PART}[ \\t]*)?(?:一共|共)?[ \\t]*${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?$`,
+);
+const ORAL_FULLNAME_PROJECT_BEFORE_AMOUNT = new RegExp(
+  `^([\\u4e00-\\u9fa5]{2,3})[ \\t]*(?:(?:今天|今日)[ \\t]*)?${ORAL_VERB_PART}[ \\t]*([\\u4e00-\\u9fa5]{2,32})[ \\t]*(?:花了|收了|付了|一共|共)?[ \\t]*${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?$`,
+);
+const ORAL_FULLNAME_AMOUNT_BEFORE_PROJECT = new RegExp(
+  `^([\\u4e00-\\u9fa5]{2,3})[ \\t]*(?:(?:今天|今日)[ \\t]*)?${ORAL_VERB_PART}[ \\t]*${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?[ \\t]*(?:(?:做的|做了|做|的)[ \\t]*)?([\\u4e00-\\u9fa5]{2,32})$`,
+);
+const ORAL_FULLNAME_AMOUNT_ONLY = new RegExp(
+  `^([\\u4e00-\\u9fa5]{2,3})[ \\t]*(?:(?:今天|今日)[ \\t]*)?${ORAL_VERB_PART}[ \\t]*(?:一共|共)?[ \\t]*${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?$`,
 );
 const ORAL_TODAY_AMOUNT_PROJECT = new RegExp(
-  `^(?:今天|今日)[ \\t]*([\\u4e00-\\u9fa5](?:${HONORIFIC}))[ \\t]*${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?[ \\t]*([\\u4e00-\\u9fa5]{2,32})$`,
+  `^(?:今天|今日)[ \\t]*${ORAL_HONORIFIC_CUSTOMER}[ \\t]*${ORAL_AMOUNT_PART}[ \\t]*${ORAL_BRACKET_PART}?[ \\t]*(?:(?:做的|做了|做|的)[ \\t]*)?([\\u4e00-\\u9fa5]{2,32})$`,
 );
 
 /**
@@ -80,31 +95,50 @@ export function stripExplicitStandardRowLabel(text: string): string | null {
   return rest;
 }
 
-/** 只有无歧义单笔口语（点名客户 + 白名单项目 + 精确金额，可选当日/轻动词/括号员工），才转成标准行。 */
-export function oralProjectReportLine(text: string): string | null {
+/** 只有无歧义单笔口语（点名客户 + 精确金额 + 可选当日/白名单项目备注/括号员工），才转成标准行。 */
+export function oralProjectReportLine(text: string, businessDay = today()): string | null {
   const normalized = normalizeReportText(text).trim();
   if (!normalized || normalized.length > 80) return null;
   if (ORAL_DISALLOWED_CLAUSE.test(normalized) || ORAL_NON_TODAY.test(normalized)) return null;
   if (nonClosingReportReason(normalized, { requireAmount: false })) return null;
   if (ambiguityOf(normalized)) return null;
-  if (hasUnnegatedNonToday(normalized, today())) return null;
+  if (hasUnnegatedNonToday(normalized, businessDay)) return null;
 
-  const tryFormat = (customer: string, project: string, rawAmount: string, bracket?: string): string | null => {
+  const isValidFullName = (customer: string): boolean => {
+    if (!customer || ORAL_NOT_SURNAME.test(customer[0]!)) return false;
+    if (NOT_CUSTOMER_NAME.test(customer)) return false;
+    if (projectNamesForStore().some(name => customer.includes(name))) return false;
+    return matchesCustomerNameStructure(customer);
+  };
+
+  const tryFormat = (
+    customer: string,
+    project: string | null,
+    rawAmount: string,
+    bracket?: string,
+    fullNameMode = false,
+  ): string | null => {
     if (!customer || ORAL_NOT_SURNAME.test(customer[0]!)) return null;
-    const cleanProject = project.trim();
+    if (fullNameMode && !isValidFullName(customer)) return null;
     const cleanAmount = rawAmount.replace(/\s+/g, '');
-    if (!cleanProject || !cleanAmount) return null;
-    if (!projectNamesForStore().some(name => cleanProject.includes(name)) || classifyStandardRemark(cleanProject) !== 'allow') {
-      return null;
-    }
+    if (!cleanAmount) return null;
     const amtCheck = applyStandardDecimalPolicy(cleanAmount);
     if (!amtCheck.ok) return null;
-    return `${customer}：${cleanAmount}${bracket ?? ''} ${cleanProject}`;
+    if (project !== null) {
+      const cleanProject = project.trim();
+      if (!cleanProject) return null;
+      if (!projectNamesForStore().some(name => cleanProject.includes(name)) || classifyStandardRemark(cleanProject) !== 'allow') {
+        return null;
+      }
+      return `${customer}：${cleanAmount}${bracket ?? ''} ${cleanProject}`;
+    }
+    return `${customer}：${cleanAmount}${bracket ?? ''}`;
   };
 
   const todayAmtProj = ORAL_TODAY_AMOUNT_PROJECT.exec(normalized);
   if (todayAmtProj) {
-    return tryFormat(todayAmtProj[1]!, todayAmtProj[4]!, todayAmtProj[2]!, todayAmtProj[3]);
+    const formatted = tryFormat(todayAmtProj[1]!, todayAmtProj[4]!, todayAmtProj[2]!, todayAmtProj[3]);
+    if (formatted) return formatted;
   }
 
   // 含冒号的前缀交由 standard-line / stripExplicitStandardRowLabel 处理，不在口语规则里剥表外冒号标签。
@@ -114,11 +148,33 @@ export function oralProjectReportLine(text: string): string | null {
 
   const projFirst = ORAL_PROJECT_BEFORE_AMOUNT.exec(stripped);
   if (projFirst) {
-    return tryFormat(projFirst[1]!, projFirst[2]!, projFirst[3]!, projFirst[4]);
+    const formatted = tryFormat(projFirst[1]!, projFirst[2]!, projFirst[3]!, projFirst[4]);
+    if (formatted) return formatted;
   }
   const amtFirst = ORAL_AMOUNT_BEFORE_PROJECT.exec(stripped);
   if (amtFirst) {
-    return tryFormat(amtFirst[1]!, amtFirst[4]!, amtFirst[2]!, amtFirst[3]);
+    const formatted = tryFormat(amtFirst[1]!, amtFirst[4]!, amtFirst[2]!, amtFirst[3]);
+    if (formatted) return formatted;
+  }
+  const amtOnly = ORAL_AMOUNT_ONLY.exec(stripped);
+  if (amtOnly) {
+    const formatted = tryFormat(amtOnly[1]!, null, amtOnly[2]!, amtOnly[3]);
+    if (formatted) return formatted;
+  }
+  const fullProjFirst = ORAL_FULLNAME_PROJECT_BEFORE_AMOUNT.exec(stripped);
+  if (fullProjFirst) {
+    const formatted = tryFormat(fullProjFirst[1]!, fullProjFirst[2]!, fullProjFirst[3]!, fullProjFirst[4], true);
+    if (formatted) return formatted;
+  }
+  const fullAmtFirst = ORAL_FULLNAME_AMOUNT_BEFORE_PROJECT.exec(stripped);
+  if (fullAmtFirst) {
+    const formatted = tryFormat(fullAmtFirst[1]!, fullAmtFirst[4]!, fullAmtFirst[2]!, fullAmtFirst[3], true);
+    if (formatted) return formatted;
+  }
+  const fullAmtOnly = ORAL_FULLNAME_AMOUNT_ONLY.exec(stripped);
+  if (fullAmtOnly) {
+    const formatted = tryFormat(fullAmtOnly[1]!, null, fullAmtOnly[2]!, fullAmtOnly[3], true);
+    if (formatted) return formatted;
   }
   return null;
 }
@@ -130,7 +186,7 @@ export function classifyIntent(raw: string, context: { businessDay?: string } = 
   if (!text || text.length > 2000) return { label: 'clarify', intents: [], source: 'rule', reason: 'no-signal' };
   // R3a：吐槽/情绪类（无金额、无店务动作/客人/预约时间）→ 闲聊短答，先于其他判定（例如「客户真多」不当预约）。
   if (isVent(text)) return { label: 'chitchat', intents: ['chitchat'], source: 'rule', reason: 'single' };
-  const body = stripExplicitStandardRowLabel(text) ?? oralProjectReportLine(text) ?? text.replace(/^报数\s*/, '');
+  const body = stripExplicitStandardRowLabel(text) ?? oralProjectReportLine(text, context.businessDay ?? today()) ?? text.replace(/^报数\s*/, '');
   const strict = parseReportText(body, context.businessDay ?? today()).status;
   // R1：无日期标题的标准行（「王姨 1.2k（小林）」）同样按解析文法判定，不加关键词。
   const parsed = strict !== 'none' ? strict : parseLooseReport(body, context.businessDay ?? today()).status === 'complete' ? 'complete' : 'none';

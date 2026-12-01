@@ -56,6 +56,9 @@ export const NOTIFICATION_AUDIT_PREFIX = 'front-claw-notification:audit:';
 export const DISPATCH_FLAG = 'FRONT_CLAW_NOTIFY_DISPATCH';
 export const DEFAULT_KINDS: readonly Notification['kind'][] = ['appointment', 'correction', 'reminder', 'void'];
 export const DRAFT_EXPIRED_REPLY = '这张草稿过了打烊还没确认，已作废，没有写入。';
+const LEGACY_DRAFT_EXPIRED_REPLY = `Front Claw：${DRAFT_EXPIRED_REPLY}`;
+const isExpiredFinalReply = (reply: string | undefined): boolean =>
+  reply === DRAFT_EXPIRED_REPLY || reply === LEGACY_DRAFT_EXPIRED_REPLY;
 const REMINDER_TEXT = '你的报数还没确认。回复「对」就入账，回复「取消」作废。';
 const VOID_TEXT = '你的报数过了打烊还没确认，已作废，没有入账。请重新报一次。';
 const CORRECTION_MAX_AGE_MS = 72 * 3_600_000;
@@ -293,7 +296,7 @@ export function createNotificationDispatcher(options: DispatcherOptions) {
     // 作废通知单独扫描（崩溃在“作废”与“入队”之间也能补上）；只认维护作废的报数草稿（finalReply 标记），用户「取消」的不通知。
     for (const draft of await store.listDrafts({ status: 'void', kind: 'report' })) {
       if (!loopDraft(draft)) continue;
-      if ((draft.payload as { employeeContext?: { finalReply?: string } }).employeeContext?.finalReply !== DRAFT_EXPIRED_REPLY) continue;
+      if (!isExpiredFinalReply((draft.payload as { employeeContext?: { finalReply?: string } }).employeeContext?.finalReply)) continue;
       if (at.getTime() - Date.parse(draft.closedAt ?? draft.expiresAt) > VOID_NOTICE_MAX_AGE_MS) continue;
       if (await store.enqueueNotification({ notificationId: draftVoidNoticeId(draft.draftId), kind: 'void', recipientPersonId: draft.reporterPersonId, body: VOID_TEXT, status: 'pending', relatedId: draft.draftId, createdAt: at.toISOString(), sentAt: null })) {
         emit({ type: 'void_notice_queued', notificationId: draftVoidNoticeId(draft.draftId), kind: 'void' });
