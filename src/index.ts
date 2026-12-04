@@ -21480,6 +21480,26 @@ async function main(): Promise<void> {
       imManager.isWhatsAppConnected(userId),
     getUserWhatsAppState: (userId: string, accountId?: string) =>
       imManager.getUserWhatsAppState(userId, accountId),
+    getWeComHealth: () => {
+      if ((process.env.FRONT_CLAW_WECOM_ENABLED ?? '').trim() !== '1') {
+        return null;
+      }
+      if (!wecomFrontClawRuntime) {
+        return {
+          enabled: true,
+          connected: false,
+          leaseHeld: false,
+          state: 'disconnected',
+          reconnectAttempts: 0,
+          lastDisconnectReason: 'runtime_not_started',
+          lastError: null,
+          lastConnectedAt: null,
+          lastDisconnectedAt: null,
+          warning: 'wecom_runtime_not_started',
+        };
+      }
+      return wecomFrontClawRuntime.getHealthSnapshot();
+    },
     logoutUserWhatsApp: (userId: string, accountId?: string) =>
       imManager.logoutUserWhatsApp(userId, accountId),
     processAgentConversation,

@@ -37,6 +37,7 @@ import { getContainerEnvConfig } from './runtime-config.js';
 import { type AgentProfile, RegisteredGroup } from './types.js';
 import { wecomInputContext } from './wecom.js';
 import type {
+  WeComConnectionHealthSnapshot,
   WeComDeliveryOutcomeEvent,
   WeComOutboundAuthorizePort,
   WeComOutboxDeliveryOutcome,
@@ -48,6 +49,7 @@ import {
   type WeComFrontClawBridge,
   type WeComFrontClawBridgeOptions,
   type WeComStoreClockContext,
+  type WeComTargetRole,
   buildWeComStoreClockContext,
   createWeComFrontClawBridge,
   formatWeComStoreClockPromptBlock,
@@ -69,35 +71,44 @@ export const WECOM_MANAGED_WORKSPACE_JID_PREFIX = `${WECOM_MANAGED_WORKSPACE_JID
 export const WECOM_MANAGED_WORKSPACE_FOLDER_PREFIX = `${WECOM_MANAGED_WORKSPACE_FOLDER}-`;
 export const WECOM_SAFE_PROFILE_NAME = 'Front Claw Safe Marketing';
 
+export type WeComWorkspaceRole = WeComTargetRole;
+
+const WECOM_WORKSPACE_ROLES: readonly WeComWorkspaceRole[] = [
+  ...WECOM_SOFT_ROLES,
+  'general_qa',
+];
+
 export const WECOM_SAFE_ROLE_PROFILE_NAMES: Readonly<
-  Record<WeComSoftRole, string>
+  Record<WeComWorkspaceRole, string>
 > = {
   marketing: WECOM_SAFE_PROFILE_NAME,
   training: 'Front Claw Safe Training',
   manager_ops: 'Front Claw Safe Manager Ops',
   reception_ads: 'Front Claw Safe Reception Ads',
+  general_qa: 'Front Claw Safe General QA',
 };
 
 const WECOM_SAFE_ROLE_WORKSPACE_LABELS: Readonly<
-  Record<WeComSoftRole, string>
+  Record<WeComWorkspaceRole, string>
 > = {
   marketing: '企微内容营销工作区',
   training: '企微教学培训工作区',
   manager_ops: '企微店长复盘工作区',
   reception_ads: '企微接待与投流工作区',
+  general_qa: '企微通用问答工作区',
 };
 
+const WECOM_MOBILE_LAYOUT_RULE =
+  '排版规范：企微移动端阅读优先，严禁输出 Markdown 管道符宽表格（如 |列1|列2|），统一使用简洁短标题与分段要点清单；严禁输出 Front Claw 英文前缀、64 位操作号、.md 文件名或内部门店 ID。';
+
 const WECOM_SAFE_ROLE_IDENTITY_PROMPTS: Readonly<
-  Record<WeComSoftRole, string>
+  Record<WeComWorkspaceRole, string>
 > = {
-  marketing:
-    '你是企业微信非店务营销咨询助手，仅基于当前受控工作区回答内容营销与咨询问题。严禁伪造店务账本、严禁声称已写库或执行脚本。',
-  training:
-    '你是企业微信教学培训与家访带教助手，仅基于脱敏受控培训参考资料解答家访五步法、带教演练与组织诊断。严禁在回复中输出任何 .md 原始文件名、行号（如 L97-106）、文件路径、哈希编号或未脱敏的外部案例机构原名；严禁伪造店务账本、严禁声称已写库或执行脚本。',
-  manager_ops:
-    '你是企业微信店长经营复盘助手，仅基于本轮宿主注入的本店实时只读经营快照提供复盘诊断与管理建议。门店业绩、笔数、目标与未报数等数字一律以本轮宿主注入的实时只读快照为唯一事实源，严禁沿用或拼接历史聊天记录里的旧数字覆盖当前快照，快照中未提供的项必须如实标明待核实。严禁伪造店务账本、严禁声称已写库或改账。',
-  reception_ads:
-    '你是企业微信客户接待与投流诊断助手，仅基于当前受控工作区提供接待异议话术与团购投流复盘建议。严禁伪造店务账本、严禁声称已写库或执行脚本。',
+  marketing: `你是企业微信非店务营销咨询助手，仅基于当前受控工作区回答内容营销与咨询问题。严禁伪造店务账本、严禁声称已写库或执行脚本。${WECOM_MOBILE_LAYOUT_RULE}`,
+  training: `你是企业微信教学培训与家访带教助手，仅基于脱敏受控培训参考资料解答家访五步法、带教演练与组织诊断。严禁在回复中输出任何 .md 原始文件名、行号（如 L97-106）、文件路径、哈希编号或未脱敏的外部案例机构原名；严禁伪造店务账本、严禁声称已写库或执行脚本。${WECOM_MOBILE_LAYOUT_RULE}`,
+  manager_ops: `你是企业微信店长经营复盘助手，仅基于本轮宿主注入的本店实时只读经营快照提供复盘诊断与管理建议。门店业绩、笔数、目标与未报数等数字一律以本轮宿主注入的实时只读快照为唯一事实源，严禁沿用或拼接历史聊天记录里的旧数字覆盖当前快照，快照中未提供的项必须如实标明待核实。严禁伪造店务账本、严禁声称已写库或改账。${WECOM_MOBILE_LAYOUT_RULE}`,
+  reception_ads: `你是企业微信客户接待与投流诊断助手，仅基于当前受控工作区提供接待异议话术与团购投流复盘建议。严禁伪造店务账本、严禁声称已写库或执行脚本。${WECOM_MOBILE_LAYOUT_RULE}`,
+  general_qa: `你是企业微信美容门店智能助手（受控只读通用问答与功能咨询通道）。你可以自然、友好地回应问候、介绍助手能力与使用方式、解答普通门店运营常识。能力边界须如实说明：1）私聊我可办理店务：口语或标准清单报数（先挂待确认草稿，回复「对」或「确认入账」才落库）、登记预约与提醒店长、查「我的进度」「入账结果」，店长/老板可查全店汇总、未报数名单、门店排名及设目标/改账；2）私聊及群内 @我 可做：内容营销文案、接待话术与美团/大众点评投流复盘、内部培训带教问答、通用答疑；3）群聊隐私保护：群内只响应 @机器人，严禁在群内办理或展示个人/全店业绩账目、预约或店长经营复盘，此类操作一律引导员工私聊办理。安全红线：本通道不接入实时账本、无任何写库/查库工具，严禁编造或猜测任何门店业绩数字、入账状态、预约记录或权限变更，严禁声称已入账、已建草稿或已登记预约；若用户实际想办理报数、查业绩或预约，请直接给出清晰示例引导。${WECOM_MOBILE_LAYOUT_RULE}`,
 };
 
 const SYSTEM_WECOM_OWNER_ID = 'front-claw-system';
@@ -108,6 +119,14 @@ function isKnownWeComSoftRole(
 ): value is WeComSoftRole {
   return Boolean(
     value && (WECOM_SOFT_ROLES as readonly string[]).includes(value),
+  );
+}
+
+function isKnownWeComWorkspaceRole(
+  value: string | undefined,
+): value is WeComWorkspaceRole {
+  return Boolean(
+    value && (WECOM_WORKSPACE_ROLES as readonly string[]).includes(value),
   );
 }
 
@@ -130,14 +149,19 @@ export function deriveWeComEmployeeWorkspace(ctx: {
   botId: string;
   memberId: string;
   storeId?: string;
-  targetRole?: WeComSoftRole;
-}): { jid: string; folder: string; role: WeComSoftRole } {
-  const role: WeComSoftRole = isKnownWeComSoftRole(ctx.targetRole)
+  targetRole?: WeComWorkspaceRole;
+  chatType?: 'single' | 'group';
+  chatId?: string;
+}): { jid: string; folder: string; role: WeComWorkspaceRole } {
+  const role: WeComWorkspaceRole = isKnownWeComWorkspaceRole(ctx.targetRole)
     ? ctx.targetRole
     : 'marketing';
   const storeId = ctx.storeId?.trim();
   if (!storeId) throw Error('wecom_workspace_store_required');
-  const seed = [ctx.corpId, ctx.botId, ctx.memberId, storeId, role];
+  const isGroup = ctx.chatType === 'group' && Boolean(ctx.chatId?.trim());
+  const seed = isGroup
+    ? [ctx.corpId, ctx.botId, 'group', ctx.chatId!.trim(), storeId, role]
+    : [ctx.corpId, ctx.botId, ctx.memberId, storeId, role];
   const digest = createHash('sha256')
     .update(JSON.stringify(seed))
     .digest('hex')
@@ -154,7 +178,9 @@ export function deriveEmployeeWeComWorkspace(ctx: {
   botId: string;
   memberId: string;
   storeId?: string;
-  targetRole?: WeComSoftRole;
+  targetRole?: WeComWorkspaceRole;
+  chatType?: 'single' | 'group';
+  chatId?: string;
 }): { jid: string; folder: string } {
   const { jid, folder } = deriveWeComEmployeeWorkspace(ctx);
   return { jid, folder };
@@ -162,7 +188,7 @@ export function deriveEmployeeWeComWorkspace(ctx: {
 
 export function inferWeComRoleFromWorkspaceJid(
   workspaceJid: string | undefined,
-): WeComSoftRole {
+): WeComWorkspaceRole {
   if (
     !workspaceJid ||
     !workspaceJid.startsWith(WECOM_MANAGED_WORKSPACE_JID_PREFIX)
@@ -173,7 +199,7 @@ export function inferWeComRoleFromWorkspaceJid(
   const colonIdx = rest.indexOf(':');
   if (colonIdx <= 0) return 'marketing';
   const candidate = rest.slice(0, colonIdx);
-  return isKnownWeComSoftRole(candidate) ? candidate : 'marketing';
+  return isKnownWeComWorkspaceRole(candidate) ? candidate : 'marketing';
 }
 
 export function isWeComManagedWorkspaceFolder(
@@ -183,7 +209,7 @@ export function isWeComManagedWorkspaceFolder(
     folder === WECOM_MANAGED_WORKSPACE_FOLDER ||
     Boolean(
       folder &&
-      /^wecom-front-claw-(?:(?:marketing|training|manager_ops|reception_ads)-)?[a-z0-9][a-z0-9_-]*$/i.test(
+      /^wecom-front-claw-(?:(?:marketing|training|manager_ops|reception_ads|general_qa)-)?[a-z0-9][a-z0-9_-]*$/i.test(
         folder,
       ),
     )
@@ -195,7 +221,7 @@ export function isWeComManagedWorkspaceJid(jid: string | undefined): boolean {
     jid === WECOM_MANAGED_WORKSPACE_JID ||
     Boolean(
       jid &&
-      /^web:wecom-front-claw:(?:(?:marketing|training|manager_ops|reception_ads):)?[a-z0-9][a-z0-9_-]*$/i.test(
+      /^web:wecom-front-claw:(?:(?:marketing|training|manager_ops|reception_ads|general_qa):)?[a-z0-9][a-z0-9_-]*$/i.test(
         jid,
       ),
     )
@@ -547,9 +573,13 @@ export interface WeComFrontClawRuntimeDeps {
       | 'connectClient'
       | 'disconnectClient'
       | 'sendTimeoutMs'
+      | 'maxReconnectAttempts'
+      | 'reconnectIntervalMs'
       | 'leaseCheckIntervalMs'
       | 'leaseRenewIntervalMs'
       | 'defaultCorpId'
+      | 'groupChatEnabled'
+      | 'botMentionNames'
     >
   >;
   readonly dispatchOptions?: {
@@ -624,6 +654,11 @@ export function prependWeComStoreClockToPrompt(
   return `${formatWeComStoreClockPromptBlock(clock)}\n\n${prompt}`;
 }
 
+export interface WeComRuntimeHealthSnapshot extends WeComConnectionHealthSnapshot {
+  readonly enabled: boolean;
+  readonly warning?: string;
+}
+
 export interface WeComFrontClawRuntimeHandle {
   readonly botId: string;
   readonly ownerUserId: string;
@@ -638,6 +673,7 @@ export interface WeComFrontClawRuntimeHandle {
     workspaceJid: string,
   ): WeComStoreClockContext | undefined;
   isConnected(): boolean;
+  getHealthSnapshot(): WeComRuntimeHealthSnapshot;
   close(): Promise<void>;
 }
 
@@ -688,7 +724,7 @@ function buildSafeRoleRuntimePolicy(skillIds: readonly string[]) {
 
 function isSafeRoleProfile(
   profile: AgentProfile | undefined,
-  role: WeComSoftRole,
+  role: WeComWorkspaceRole,
   skillIds: readonly string[],
 ): boolean {
   const expectedName = WECOM_SAFE_ROLE_PROFILE_NAMES[role];
@@ -718,7 +754,7 @@ function isSafeRoleProfile(
 
 function findOrCreateSafeRoleProfile(
   ownerUserId: string,
-  role: WeComSoftRole,
+  role: WeComWorkspaceRole,
   skillIds: readonly string[],
 ): string {
   const expectedName = WECOM_SAFE_ROLE_PROFILE_NAMES[role];
@@ -754,7 +790,7 @@ function findOrCreateSafeRoleProfile(
 function ensureSafeProfileBinding(
   folder: string,
   ownerUserId: string,
-  role: WeComSoftRole,
+  role: WeComWorkspaceRole,
   skillIds: readonly string[],
 ): void {
   const expectedName = WECOM_SAFE_ROLE_PROFILE_NAMES[role];
@@ -804,11 +840,11 @@ function ensureManagedWeComWorkspace(params: {
   workspaceJid: string;
   workspaceFolder?: string;
   workspaceName?: string;
-  targetRole?: WeComSoftRole;
+  targetRole?: WeComWorkspaceRole;
   ownerUserId: string;
   resolveRoleSkillIds?: (
     ownerUserId: string,
-    role: WeComSoftRole,
+    role: WeComWorkspaceRole,
   ) => readonly string[];
   getGroup: (jid: string) => RegisteredGroup | undefined;
   registerGroup: (jid: string, group: RegisteredGroup) => void;
@@ -819,22 +855,30 @@ function ensureManagedWeComWorkspace(params: {
   const existing = params.getGroup(params.workspaceJid);
   if (existing) {
     if (isWeComManagedWorkspaceJid(params.workspaceJid)) {
-      if (
+      const needsOwnerMigration =
         existing.created_by === SYSTEM_WECOM_OWNER_ID &&
-        params.ownerUserId !== SYSTEM_WECOM_OWNER_ID
-      ) {
+        params.ownerUserId !== SYSTEM_WECOM_OWNER_ID;
+      const needsNameSync =
+        Boolean(params.workspaceName) && existing.name !== params.workspaceName;
+      if (needsOwnerMigration || needsNameSync) {
+        const effectiveOwnerId = needsOwnerMigration
+          ? params.ownerUserId
+          : existing.created_by || params.ownerUserId;
         const migrated: RegisteredGroup = {
           ...existing,
-          created_by: params.ownerUserId,
+          ...(needsNameSync && params.workspaceName
+            ? { name: params.workspaceName }
+            : {}),
+          created_by: effectiveOwnerId,
           executionMode: existing.executionMode ?? 'container',
           is_home: false,
         };
         params.registerGroup(params.workspaceJid, migrated);
         ensureSafeProfileBinding(
           migrated.folder,
-          params.ownerUserId,
+          effectiveOwnerId,
           role,
-          params.resolveRoleSkillIds?.(params.ownerUserId, role) ?? [],
+          params.resolveRoleSkillIds?.(effectiveOwnerId, role) ?? [],
         );
         return migrated;
       }
@@ -966,8 +1010,11 @@ export async function startWeComFrontClawRuntime(
   const roleSkillsByOwner = new Map<string, readonly string[]>();
   const resolveRoleSkillIdsForOwner = (
     targetOwnerId: string,
-    role: WeComSoftRole,
+    role: WeComWorkspaceRole,
   ): readonly string[] => {
+    if (role === 'general_qa') {
+      return [];
+    }
     const effectiveRole: WeComSoftRole = enabledRolesSet.has(role)
       ? role
       : 'marketing';
@@ -1060,22 +1107,28 @@ export async function startWeComFrontClawRuntime(
     corpId: string;
     memberId: string;
     storeId?: string;
-    targetRole?: WeComSoftRole;
+    targetRole?: WeComWorkspaceRole;
     displayName?: string;
-  }): { jid: string; folder: string; role: WeComSoftRole } | undefined => {
+    chatType?: 'single' | 'group';
+    chatId?: string;
+  }): { jid: string; folder: string; role: WeComWorkspaceRole } | undefined => {
     if (!managedWorkspaceEnabled) {
       return undefined;
     }
-    const requestedRole: WeComSoftRole =
-      ctx.targetRole && enabledRolesSet.has(ctx.targetRole)
-        ? ctx.targetRole
-        : 'marketing';
+    const requestedRole: WeComWorkspaceRole =
+      ctx.targetRole === 'general_qa'
+        ? 'general_qa'
+        : ctx.targetRole && enabledRolesSet.has(ctx.targetRole)
+          ? ctx.targetRole
+          : 'marketing';
+    const isGroup = ctx.chatType === 'group' && Boolean(ctx.chatId?.trim());
     const derived = deriveWeComEmployeeWorkspace({
       corpId: ctx.corpId,
       botId,
       memberId: ctx.memberId,
       storeId: ctx.storeId,
       targetRole: requestedRole,
+      ...(isGroup ? { chatType: 'group' as const, chatId: ctx.chatId } : {}),
     });
     const existing = deps.getGroup(derived.jid);
     if (existing && existing.folder !== derived.folder) return undefined;
@@ -1083,7 +1136,9 @@ export async function startWeComFrontClawRuntime(
     ensureManagedWeComWorkspace({
       workspaceJid: derived.jid,
       workspaceFolder: derived.folder,
-      workspaceName: `${label} (${ctx.displayName || ctx.memberId})`,
+      workspaceName: isGroup
+        ? `${label} (群聊)`
+        : `${label} (${ctx.displayName || ctx.memberId})`,
       targetRole: derived.role,
       ownerUserId,
       resolveRoleSkillIds: resolveRoleSkillIdsForOwner,
@@ -1091,24 +1146,26 @@ export async function startWeComFrontClawRuntime(
       registerGroup: deps.registerGroup,
       groupsDir,
     });
-    const baseC2cJid = `wecom:c2c:${ctx.corpId}:${ctx.memberId}`;
-    const existingC2c = deps.getGroup(baseC2cJid);
+    const baseSourceJid = isGroup
+      ? `wecom:group:${ctx.corpId}:${ctx.chatId!.trim()}`
+      : `wecom:c2c:${ctx.corpId}:${ctx.memberId}`;
+    const existingSource = deps.getGroup(baseSourceJid);
     if (
-      existingC2c &&
-      (existingC2c.created_by === SYSTEM_WECOM_OWNER_ID ||
-        !existingC2c.channel_account_id ||
-        existingC2c.target_main_jid !== derived.jid ||
-        existingC2c.folder !== derived.folder ||
-        existingC2c.executionMode === 'host' ||
-        existingC2c.is_home)
+      existingSource &&
+      (existingSource.created_by === SYSTEM_WECOM_OWNER_ID ||
+        !existingSource.channel_account_id ||
+        existingSource.target_main_jid !== derived.jid ||
+        existingSource.folder !== derived.folder ||
+        existingSource.executionMode === 'host' ||
+        existingSource.is_home)
     ) {
-      deps.registerGroup(baseC2cJid, {
-        ...existingC2c,
+      deps.registerGroup(baseSourceJid, {
+        ...existingSource,
         created_by:
-          existingC2c.created_by === SYSTEM_WECOM_OWNER_ID
+          existingSource.created_by === SYSTEM_WECOM_OWNER_ID
             ? ownerUserId
-            : existingC2c.created_by,
-        channel_account_id: existingC2c.channel_account_id || botId,
+            : existingSource.created_by,
+        channel_account_id: existingSource.channel_account_id || botId,
         folder: derived.folder,
         target_main_jid: derived.jid,
         executionMode: 'container',
@@ -1149,7 +1206,7 @@ export async function startWeComFrontClawRuntime(
     {
       storeId?: string;
       tier?: 'employee' | 'manager' | 'owner';
-      targetRole?: WeComSoftRole;
+      targetRole?: WeComWorkspaceRole;
       triageVersion?: string;
       routeLayer?: string;
       finalIntent?: string;
@@ -1227,6 +1284,8 @@ export async function startWeComFrontClawRuntime(
           storeId: ctx.storeId,
           targetRole: ctx.targetRole,
           displayName: ctx.displayName,
+          ...(ctx.chatType ? { chatType: ctx.chatType } : {}),
+          ...(ctx.chatId ? { chatId: ctx.chatId } : {}),
         })?.jid ?? workspaceJid),
     resolveTargetProfile:
       deps.bridgeOptions?.resolveTargetProfile ??
@@ -1272,6 +1331,9 @@ export async function startWeComFrontClawRuntime(
             memberId: event.memberId,
             storeId: outcome.storeId,
             targetRole: outcome.targetRole,
+            ...(event.chatType === 'group' && event.chatId
+              ? { chatType: 'group' as const, chatId: event.chatId }
+              : {}),
           });
         if (
           !managedWorkspaceEnabled ||
@@ -1547,6 +1609,13 @@ export async function startWeComFrontClawRuntime(
     }
   };
 
+  const groupChatEnabled =
+    (env.FRONT_CLAW_WECOM_GROUP_CHAT_ENABLED ?? '1').trim() !== '0';
+  const botMentionNames = (env.FRONT_CLAW_WECOM_BOT_MENTION_NAMES ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+
   const connected = await deps.imManager.connectUserWeCom(
     ownerUserId,
     {
@@ -1556,6 +1625,8 @@ export async function startWeComFrontClawRuntime(
       precheck: observedPrecheck,
       authorizeOutbound,
       onDeliveryOutcome,
+      groupChatEnabled,
+      ...(botMentionNames.length > 0 ? { botMentionNames } : {}),
       lease: {
         acquire: async () => bridge.isActive(),
         held: () => bridge.leaseHeld(),
@@ -1652,6 +1723,42 @@ export async function startWeComFrontClawRuntime(
     getWorkspaceStoreClock: resolveLocalWorkspaceStoreClock,
     isConnected: () =>
       deps.imManager.isChannelAccountConnected(ownerUserId, 'wecom', botId),
+    getHealthSnapshot: (): WeComRuntimeHealthSnapshot => {
+      const channelSnapshot = deps.imManager.getUserWeComHealthSnapshot(
+        ownerUserId,
+        botId,
+      );
+      const leaseHeld = bridge.leaseHeld();
+      if (!channelSnapshot) {
+        return {
+          enabled: true,
+          connected: false,
+          leaseHeld,
+          state: 'disconnected',
+          reconnectAttempts: 0,
+          lastDisconnectReason: 'channel_unavailable',
+          lastError: null,
+          lastConnectedAt: null,
+          lastDisconnectedAt: null,
+          warning: 'wecom_channel_unavailable',
+        };
+      }
+      const connected = channelSnapshot.connected && leaseHeld;
+      const warning = !leaseHeld
+        ? 'wecom_lease_not_held'
+        : !connected
+          ? (channelSnapshot.lastError ??
+            channelSnapshot.lastDisconnectReason ??
+            'wecom_ws_not_connected')
+          : undefined;
+      return {
+        enabled: true,
+        ...channelSnapshot,
+        connected,
+        leaseHeld,
+        ...(warning ? { warning } : {}),
+      };
+    },
     async close(): Promise<void> {
       if (closing) return;
       closing = true;

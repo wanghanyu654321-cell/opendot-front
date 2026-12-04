@@ -43,6 +43,7 @@ import {
 } from './whatsapp.js';
 import type {
   WeComConnectionConfig,
+  WeComConnectionHealthSnapshot,
   WeComDeliveryOutcomeListener,
   WeComOutboxDeliveryOutcome,
 } from './wecom.js';
@@ -2181,6 +2182,17 @@ export class IMConnectionManager {
   isWeComConnected(userId: string): boolean {
     const conn = this.connections.get(userId);
     return this.hasConnectedType(conn, 'wecom');
+  }
+
+  getUserWeComHealthSnapshot(
+    userId: string,
+    botId: string,
+  ): WeComConnectionHealthSnapshot | null {
+    const channel = this.connections
+      .get(userId)
+      ?.channels.get(this.channelKey('wecom', botId));
+    if (!channel?.getWeComHealthSnapshot) return null;
+    return channel.getWeComHealthSnapshot();
   }
 
   private hasConnectedType(

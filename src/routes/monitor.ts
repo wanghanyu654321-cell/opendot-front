@@ -202,13 +202,25 @@ const monitorRoutes = new Hono<{ Variables: Variables }>();
 
 // GET /api/health - 健康检查（无认证）
 monitorRoutes.get('/health', async (c) => {
-  const checks = {
+  const checks: {
+    database: boolean;
+    queue: boolean;
+    uptime: number;
+    wecom?: NonNullable<
+      ReturnType<
+        NonNullable<
+          NonNullable<ReturnType<typeof getWebDeps>>['getWeComHealth']
+        >
+      >
+    >;
+  } = {
     database: false,
     queue: false,
     uptime: 0,
   };
 
   let healthy = true;
+  let wecomDegraded = false;
 
   // 检查数据库连通性
   try {
@@ -219,13 +231,20 @@ monitorRoutes.get('/health', async (c) => {
     logger.warn({ err }, '健康检查：数据库连接失败');
   }
 
-  // 检查队列状态
+  // 检查队列状态与企微长连接状态
   try {
     const deps = getWebDeps();
     if (deps && deps.queue) {
       checks.queue = true;
     } else {
       healthy = false;
+    }
+    const wecomHealth = deps?.getWeComHealth?.();
+    if (wecomHealth?.enabled) {
+      checks.wecom = wecomHealth;
+      if (!wecomHealth.connected || !wecomHealth.leaseHeld) {
+        wecomDegraded = true;
+      }
     }
   } catch (err) {
     healthy = false;
@@ -235,8 +254,15 @@ monitorRoutes.get('/health', async (c) => {
   // 进程运行时间
   checks.uptime = Math.floor(process.uptime());
 
-  const status = healthy ? 'healthy' : 'unhealthy';
-  const statusCode = healthy ? 200 : 503;
+  const strictWeCom =
+    c.req.query('strict') === 'wecom' ||
+    (process.env.FRONT_CLAW_HEALTH_STRICT_WECOM ?? '').trim() === '1';
+  const status = !healthy
+    ? 'unhealthy'
+    : wecomDegraded
+      ? 'degraded'
+      : 'healthy';
+  const statusCode = !healthy || (wecomDegraded && strictWeCom) ? 503 : 200;
 
   return c.json({ status, checks }, statusCode);
 });

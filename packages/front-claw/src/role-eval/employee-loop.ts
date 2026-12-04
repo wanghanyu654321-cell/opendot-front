@@ -61,6 +61,8 @@ export interface EmployeeMessage {
   pendingArrival?: Promise<Readonly<PendingArrival>> | undefined;
   /** 由已认证入口传入，不能从聊天正文构造。 */
   messageId?: string; sessionId?: string; bindingVersion?: number;
+  /** 会话类型（默认 single）；group 群聊在入口层受隐私防火墙约束，绝不触碰私聊草稿或账本。 */
+  chatType?: 'single' | 'group';
   signal?: AbortSignal; deadline?: number;
   binding?: Readonly<import('./wecom-bot-bindings.js').WecomBotBinding>;
   validateBinding?: () => Promise<boolean>;
@@ -2325,6 +2327,11 @@ function createLoopCore(options: WecomBotHandlerOptions, cutoff: string, timeZon
           const saved = await store.getDraft(built.draftId);
           if (!saved || !owned(saved, latest, input) || meta(saved)?.fingerprint !== fingerprint) return '同一消息内容冲突，未写入。';
           tag.access = needs(saved); return withLeftover(resultText(saved), text, 'appointment');
+        }
+        if (input.triageDecision?.kind === 'store_write' && input.triageDecision.writeKind === 'appointment') {
+          if (!policyMode) return '预约登记当前未开放，没有写入。';
+          if (!await can(actor, 'appointment_submit', actor.storeId)) return ACCESS_DENIED;
+          return '预约要说清日期、时间和客人称呼，例如「明天下午3点王姐来做护理」。没有登记。';
         }
       }
       const targetCommand = parseTargetCommand(text, today);

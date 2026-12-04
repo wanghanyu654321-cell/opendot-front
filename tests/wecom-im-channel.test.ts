@@ -118,7 +118,13 @@ const { getImChannelCapabilities } =
   await import('../src/im-channel-capabilities.js');
 const { IMConnectionManager } = await import('../src/im-manager.js');
 const { createWeComChannel } = await import('../src/im-channel.js');
-const { parseWeComMemberId } = await import('../src/wecom.js');
+const {
+  createWeComConnection,
+  extractWeComGroupMentionText,
+  parseWeComMemberId,
+} = await import('../src/wecom.js');
+const { default: monitorRoutes } = await import('../src/routes/monitor.js');
+const { getWebDeps, setWebDeps } = await import('../src/web-context.js');
 import type {
   WeComConsumerLease,
   WeComDeliveryOutcomeEvent,
@@ -249,6 +255,34 @@ function createOfflineWsClient(
       wsManager.ws = mockWs;
       wsManager.onAuthenticated();
     },
+    emitConnected() {
+      mockWs.readyState = 1;
+      wsManager.ws = mockWs;
+      client.emit('connected');
+    },
+    emitDisconnected(reason = 'socket_closed') {
+      mockWs.readyState = 3;
+      wsManager.onDisconnected(reason);
+    },
+    emitReconnecting(attempt = 1) {
+      mockWs.readyState = 3;
+      client.emit('reconnecting', attempt);
+    },
+    emitServerDisconnectedEvent() {
+      mockWs.readyState = 3;
+      client.emit('event.disconnected_event', {
+        cmd: WsCmd.EVENT_CALLBACK,
+        headers: { req_id: 'srv-disc-1' },
+        body: {
+          msgid: 'ev-disc-1',
+          create_time: 1794448800,
+          aibotid: botId,
+          from: { userid: 'system' },
+          msgtype: 'event',
+          event: { eventtype: 'disconnected_event' },
+        },
+      } as never);
+    },
     emitInboundText(params: {
       reqId: string;
       msgid: string;
@@ -257,6 +291,7 @@ function createOfflineWsClient(
       corpid?: string;
       aibotid?: string;
       chattype?: 'single' | 'group';
+      chatid?: string;
       create_time?: number;
     }) {
       wsManager.onMessage({
@@ -267,6 +302,7 @@ function createOfflineWsClient(
           aibotid: params.aibotid ?? botId,
           msgtype: 'text',
           chattype: params.chattype ?? 'single',
+          ...(params.chatid !== undefined ? { chatid: params.chatid } : {}),
           create_time: params.create_time ?? 1794448800,
           from: {
             userid: params.userid,
@@ -1621,5 +1657,445 @@ describe('WeCom IMChannel integration contracts', () => {
     ).toContain('msg-plain-1');
 
     await managerPlain.disconnectAll();
+  });
+
+  test('12. P0 WSClient controlled reconnect, lease-loss disconnect, server disconnected_event stop, and /api/health readiness', async () => {
+    // 12a. Default WSClient enables infinite controlled reconnect (-1) while keeping maxAuthFailureAttempts=0
+    let inspectedClient: unknown = null;
+    const defaultConn = createWeComConnection({
+      botId: 'wecom-bot-default-opts',
+      secret: 'sec-default-opts',
+      connect: (c) => {
+        inspectedClient = c;
+      },
+      disconnect: () => {},
+    });
+    const started = await defaultConn.connect({ onNewChat: vi.fn() });
+    expect(started).toBe(true);
+    expect(inspectedClient).toBeInstanceOf(WSClient);
+    const defaultWsManager = Reflect.get(
+      inspectedClient as object,
+      'wsManager',
+    ) as {
+      maxReconnectAttempts: number;
+      maxAuthFailureAttempts: number;
+    };
+    expect(defaultWsManager.maxReconnectAttempts).toBe(-1);
+    expect(defaultWsManager.maxAuthFailureAttempts).toBe(0);
+    await defaultConn.disconnect();
+
+    // 12b. Transient disconnect -> reconnecting -> connected -> authenticated recovers cleanly
+    const botReconnect = 'wecom-bot-reconnect';
+    ensureBotAccount('owner-1', botReconnect);
+    const offline = createOfflineWsClient(botReconnect);
+    const manager = new IMConnectionManager();
+    let leaseHeld = true;
+    const lease: WeComConsumerLease = {
+      acquire: async () => leaseHeld,
+      held: () => leaseHeld,
+    };
+    const precheck: WeComPrecheckPort = vi.fn(async () => ({
+      kind: 'handled',
+      replies: ['重连后恢复正常'],
+    }));
+
+    expect(
+      await manager.connectUserWeCom(
+        'owner-1',
+        {
+          botId: botReconnect,
+          secret: 'sec-reconnect',
+          client: offline.client,
+          lease,
+          precheck,
+        },
+        vi.fn(),
+      ),
+    ).toBe(true);
+
+    expect(
+      manager.getUserWeComHealthSnapshot('owner-1', botReconnect),
+    ).toMatchObject({
+      connected: true,
+      leaseHeld: true,
+      state: 'connected',
+      reconnectAttempts: 0,
+    });
+
+    offline.emitDisconnected('TLSSocket.socketOnClose');
+    expect(manager.isWeComConnected('owner-1')).toBe(false);
+    expect(
+      manager.getUserWeComHealthSnapshot('owner-1', botReconnect),
+    ).toMatchObject({
+      connected: false,
+      leaseHeld: true,
+      state: 'disconnected',
+      lastDisconnectReason: 'TLSSocket.socketOnClose',
+    });
+
+    offline.emitReconnecting(1);
+    expect(
+      manager.getUserWeComHealthSnapshot('owner-1', botReconnect),
+    ).toMatchObject({
+      connected: false,
+      leaseHeld: true,
+      state: 'reconnecting',
+      reconnectAttempts: 1,
+    });
+
+    offline.emitConnected();
+    offline.authenticate();
+    expect(manager.isWeComConnected('owner-1')).toBe(true);
+    expect(
+      manager.getUserWeComHealthSnapshot('owner-1', botReconnect),
+    ).toMatchObject({
+      connected: true,
+      leaseHeld: true,
+      state: 'connected',
+      reconnectAttempts: 0,
+    });
+
+    // Inbound messaging works seamlessly after re-authentication
+    offline.emitInboundText({
+      reqId: 'req-after-reconnect',
+      msgid: 'msg-after-reconnect',
+      userid: 'm-zhao',
+      content: '重连测试',
+    });
+    await vi.waitFor(() => expect(offline.sent).toHaveLength(1));
+    expect(offline.sent[0]!.cmd).toBe(WsCmd.RESPONSE);
+
+    // 12c. /api/health reflects connected (200 healthy) vs disconnected (503 degraded)
+    const prevDeps = getWebDeps();
+    try {
+      setWebDeps({
+        ...(prevDeps ?? ({} as NonNullable<typeof prevDeps>)),
+        queue: prevDeps?.queue ?? ({} as NonNullable<typeof prevDeps>['queue']),
+        getWeComHealth: () => {
+          const snap = manager.getUserWeComHealthSnapshot(
+            'owner-1',
+            botReconnect,
+          )!;
+          return {
+            enabled: true,
+            ...snap,
+            ...(!snap.connected ? { warning: 'wecom_ws_not_connected' } : {}),
+          };
+        },
+      });
+      const okRes = await monitorRoutes.request('/health');
+      expect(okRes.status).toBe(200);
+      const okBody = (await okRes.json()) as {
+        status: string;
+        checks: { wecom?: { connected: boolean; state: string } };
+      };
+      expect(okBody.status).toBe('healthy');
+      expect(okBody.checks.wecom).toMatchObject({
+        connected: true,
+        state: 'connected',
+      });
+
+      // Lease loss during reconnecting immediately disconnects WSClient and surfaces degraded status on /api/health (200 by default, 503 with ?strict=wecom)
+      leaseHeld = false;
+      offline.emitReconnecting(2);
+      expect(offline.disconnectSpy).toHaveBeenCalled();
+      expect(manager.isWeComConnected('owner-1')).toBe(false);
+
+      const degradedRes = await monitorRoutes.request('/health');
+      expect(degradedRes.status).toBe(200);
+      const degradedBody = (await degradedRes.json()) as {
+        status: string;
+        checks: {
+          wecom?: { connected: boolean; leaseHeld: boolean; state: string };
+        };
+      };
+      expect(degradedBody.status).toBe('degraded');
+      expect(degradedBody.checks.wecom).toMatchObject({
+        connected: false,
+        leaseHeld: false,
+        state: 'disconnected',
+      });
+
+      const strictRes = await monitorRoutes.request('/health?strict=wecom');
+      expect(strictRes.status).toBe(503);
+      const strictBody = (await strictRes.json()) as {
+        status: string;
+        checks: { wecom?: { connected: boolean; leaseHeld: boolean } };
+      };
+      expect(strictBody.status).toBe('degraded');
+      expect(strictBody.checks.wecom).toMatchObject({
+        connected: false,
+        leaseHeld: false,
+      });
+    } finally {
+      if (prevDeps) setWebDeps(prevDeps);
+    }
+
+    await manager.disconnectAll();
+
+    // 12d. event.disconnected_event (superseded by new connection) disconnects immediately without reconnecting
+    const botKick = 'wecom-bot-kicked';
+    ensureBotAccount('owner-1', botKick);
+    const offlineKick = createOfflineWsClient(botKick);
+    const managerKick = new IMConnectionManager();
+    expect(
+      await managerKick.connectUserWeCom(
+        'owner-1',
+        {
+          botId: botKick,
+          secret: 'sec-kick',
+          client: offlineKick.client,
+        },
+        vi.fn(),
+      ),
+    ).toBe(true);
+    offlineKick.emitServerDisconnectedEvent();
+    expect(offlineKick.disconnectSpy).toHaveBeenCalledTimes(1);
+    expect(managerKick.isWeComConnected('owner-1')).toBe(false);
+    expect(
+      managerKick.getUserWeComHealthSnapshot('owner-1', botKick),
+    ).toMatchObject({
+      connected: false,
+      state: 'disconnected',
+      lastDisconnectReason: 'server_disconnected_event',
+    });
+    await managerKick.disconnectAll();
+  });
+
+  test('13. Q2 方案 B: controlled WeCom group chat (@mention strip, chat_type: 2 outbound, M03 member auth, manager_ops & non-@ drop)', async () => {
+    // 13a. @mention extraction supports multi-word configured names, WeCom U+2005, bare mention, and ignores plain chat/emails
+    expect(
+      extractWeComGroupMentionText('@Store Bot 助手 帮我写个肩颈文案', [
+        'Store Bot 助手',
+      ]),
+    ).toEqual({ mentioned: true, text: '帮我写个肩颈文案' });
+    expect(
+      extractWeComGroupMentionText('@门店助手\u2005帮我看下培训要点'),
+    ).toEqual({ mentioned: true, text: '帮我看下培训要点' });
+    expect(
+      extractWeComGroupMentionText('@Store Bot 助手', ['Store Bot 助手']),
+    ).toEqual({ mentioned: true, text: '' });
+    expect(extractWeComGroupMentionText('大家今天早点休息')).toEqual({
+      mentioned: false,
+      text: '大家今天早点休息',
+    });
+    expect(extractWeComGroupMentionText('请发到 ops@example.com 邮箱')).toEqual(
+      {
+        mentioned: false,
+        text: '请发到 ops@example.com 邮箱',
+      },
+    );
+
+    // parseWeComMemberId still rejects group JIDs so a group chatId is never mistaken for a memberId
+    expect(parseWeComMemberId('wecom:group:corp-g:grp-001')).toBeNull();
+
+    // 13b. End-to-end group message routing + chat_type: 2 outbound + M03 triggering-member verification
+    const botGroup = 'wecom-bot-group-q2';
+    ensureBotAccount('owner-1', botGroup);
+    const offline = createOfflineWsClient(botGroup);
+    const manager = new IMConnectionManager();
+    const seenEvents: Array<{
+      text: string;
+      chatType?: string;
+      chatId?: string;
+      memberId: string;
+    }> = [];
+    const authCalls: Array<{
+      memberId: string;
+      chatId: string;
+      targetRole?: string;
+    }> = [];
+    const groupWorkspaceJid = 'web:wecom-front-claw:marketing:grp001hash';
+    const groupJid = `wecom:group:corp-g:grp-001`;
+    db.setRegisteredGroup(groupWorkspaceJid, {
+      name: '企微内容营销工作区 (群聊)',
+      folder: 'wecom-front-claw-marketing-grp001hash',
+      added_at: new Date().toISOString(),
+      created_by: 'owner-1',
+      is_home: false,
+      executionMode: 'container',
+    });
+    db.setRegisteredGroup(groupJid, {
+      name: '企微群聊 (grp-001)',
+      folder: 'wecom-front-claw-marketing-grp001hash',
+      added_at: new Date().toISOString(),
+      created_by: 'owner-1',
+      channel_account_id: botGroup,
+      target_main_jid: groupWorkspaceJid,
+      is_home: false,
+      executionMode: 'container',
+    });
+
+    const precheck: WeComPrecheckPort = vi.fn(async (ev) => {
+      seenEvents.push({
+        text: ev.text,
+        chatType: ev.chatType,
+        chatId: ev.chatId,
+        memberId: ev.memberId,
+      });
+      if (ev.text.includes('全店汇总')) {
+        return {
+          kind: 'handled',
+          replies: ['群聊隐私保护：请私聊我办理。'],
+        };
+      }
+      if (ev.text.includes('越权复盘')) {
+        return {
+          kind: 'pass',
+          corpId: 'corp-g',
+          accountId: 'acc-g',
+          storeId: 'store-g',
+          displayName: '王伊君',
+          principal: { personId: 'p-1', tier: 'manager', bindingVersion: 1 },
+          targetRole: 'manager_ops',
+          workspaceJid: 'web:wecom-front-claw:manager_ops:evil',
+        };
+      }
+      return {
+        kind: 'pass',
+        corpId: 'corp-g',
+        accountId: 'acc-g',
+        storeId: 'store-g',
+        displayName: '王伊君',
+        principal: { personId: 'p-1', tier: 'employee', bindingVersion: 1 },
+        targetRole: 'marketing',
+        workspaceJid: groupWorkspaceJid,
+      };
+    });
+
+    const authorizeOutbound: WeComOutboundAuthorizePort = vi.fn(async (req) => {
+      authCalls.push({
+        memberId: req.memberId,
+        chatId: req.chatId,
+        targetRole: req.scope?.targetRole,
+      });
+      return { allowed: true };
+    });
+
+    const onMessage = vi.fn(async (chatJid: string) => {
+      // Simulate Agent replying back to the originating group chat inside wecomInputContext
+      const receipt = await manager.sendMessageWithReceipt(
+        chatJid,
+        '群聊文案草稿已生成',
+      );
+      expect(receipt).toMatchObject({ state: 'accepted', chunkCount: 1 });
+    });
+
+    expect(
+      await manager.connectUserWeCom(
+        'owner-1',
+        {
+          botId: botGroup,
+          secret: 'sec-grp',
+          client: offline.client,
+          precheck,
+          authorizeOutbound,
+          groupChatEnabled: true,
+          botMentionNames: ['Store Bot 助手'],
+        },
+        vi.fn(),
+        {
+          accountId: botGroup,
+          scopeIncomingJids: false,
+          onMessage: (chatJid) => {
+            void onMessage(chatJid);
+          },
+          resolveEffectiveChatJid: (jid) => {
+            const g = db.getRegisteredGroup(jid);
+            return g?.target_main_jid
+              ? { effectiveJid: g.target_main_jid, agentId: null }
+              : null;
+          },
+          isTrustedManagedWorkspaceJid: (ws) =>
+            ws.startsWith('web:wecom-front-claw:'),
+        },
+      ),
+    ).toBe(true);
+
+    // Non-@ group message is silently ignored
+    offline.emitInboundText({
+      reqId: 'req-grp-ignore',
+      msgid: 'msg-grp-ignore',
+      userid: 'm-wang',
+      corpid: 'corp-g',
+      chattype: 'group',
+      chatid: 'grp-001',
+      content: '群里闲聊不艾特机器人',
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(seenEvents).toHaveLength(0);
+    expect(offline.sent).toHaveLength(0);
+
+    // @bot store query gets passive reply via WsCmd.RESPONSE
+    offline.emitInboundText({
+      reqId: 'req-grp-guard',
+      msgid: 'msg-grp-guard',
+      userid: 'm-wang',
+      corpid: 'corp-g',
+      chattype: 'group',
+      chatid: 'grp-001',
+      content: '@Store Bot 助手 全店汇总',
+    });
+    await vi.waitFor(() => expect(offline.sent).toHaveLength(1));
+    expect(seenEvents[0]).toEqual({
+      text: '全店汇总',
+      chatType: 'group',
+      chatId: 'grp-001',
+      memberId: 'm-wang',
+    });
+    expect(offline.sent[0]!.cmd).toBe(WsCmd.RESPONSE);
+    expect(offline.sent[0]!.headers.req_id).toBe('req-grp-guard');
+
+    // @bot marketing passes to group workspace and delivers outbound with chat_type: 2 + triggering memberId auth
+    offline.emitInboundText({
+      reqId: 'req-grp-mkt',
+      msgid: 'msg-grp-mkt',
+      userid: 'm-wang',
+      corpid: 'corp-g',
+      chattype: 'group',
+      chatid: 'grp-001',
+      content: '@Store Bot 助手\u2005写一条肩颈护理朋友圈',
+    });
+    await vi.waitFor(() => expect(offline.sent).toHaveLength(2));
+    expect(offline.sent[1]!.cmd).toBe(WsCmd.SEND_MSG);
+    expect(offline.sent[1]!.body).toMatchObject({
+      chatid: 'grp-001',
+      chat_type: 2,
+      msgtype: 'markdown',
+      markdown: { content: '群聊文案草稿已生成' },
+    });
+    expect(authCalls).toEqual([
+      {
+        memberId: 'm-wang',
+        chatId: 'group:corp-g:grp-001',
+        targetRole: 'marketing',
+      },
+    ]);
+
+    // Defense-in-depth: even if precheck returned manager_ops in a group, transport drops it without admitting
+    offline.emitInboundText({
+      reqId: 'req-grp-mgr-evil',
+      msgid: 'msg-grp-mgr-evil',
+      userid: 'm-wang',
+      corpid: 'corp-g',
+      chattype: 'group',
+      chatid: 'grp-001',
+      content: '@Store Bot 助手 越权复盘',
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(offline.sent).toHaveLength(2);
+
+    // Unsolicited group outbound outside admitted wecomInputContext is fail-closed blocked
+    const unsolicited = await manager.sendMessageWithReceipt(
+      groupJid,
+      '未授权群发',
+    );
+    expect(unsolicited).toMatchObject({
+      state: 'blocked',
+      reason: 'missing_admitted_scope',
+      sentChunkCount: 0,
+    });
+
+    await manager.disconnectAll();
   });
 });

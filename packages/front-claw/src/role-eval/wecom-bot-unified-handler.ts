@@ -82,7 +82,7 @@ export interface HandleResult {
   access?: NonNullable<import('./request-budget.js').WorkResult['access']>;
   /** 路线 A（Issue #21）：放行软岗与脱敏分诊审计字段。 */
   pass?: true;
-  softRole?: import('./triage.js').TriageSoftRole;
+  softRole?: import('./triage.js').TriagePassRole;
   triageAudit?: import('./triage.js').TriageAuditInfo;
 }
 

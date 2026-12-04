@@ -1,7 +1,7 @@
 import { capturePendingArrival } from './pending-order.js';
 import { createHash } from 'node:crypto';
 import { businessDate, DEFAULT_BUSINESS_CUTOFF, DEFAULT_TIME_ZONE } from './metrics.js';
-import { classifyWithSemantic, decideRoute, hasSoftRoleWords, isStoreIntent, oralProjectReportLine, stripExplicitStandardRowLabel, type Classification, type RouteDecision, type SemanticClassifier } from './intent-router.js';
+import { classifyIntent, classifyWithSemantic, decideRoute, hasSoftRoleWords, isStoreIntent, oralProjectReportLine, stripExplicitStandardRowLabel, type Classification, type RouteDecision, type SemanticClassifier } from './intent-router.js';
 import { createRequestBudget, type TerminalState, type WorkResult } from './request-budget.js';
 import { createRouteLog, type RouteLogRecord } from './route-log.js';
 import type { EmployeeMessage, EmployeeLoopResult, PreflightReply } from './employee-loop.js';
@@ -10,7 +10,7 @@ import { readPolicy, standing, type Capability } from './access-policy.js';
 import { checkGateNow } from './commit-gate.js';
 import { ACCESS_DENIED, REPORT_HINT, appointmentAskKey, appointmentTimeAskKey, isExplicitConfirmCommand } from './employee-loop.js';
 import { parseAddNewChoice, parseAskManagerChoice, parseCorrectionPick, parseCorrectionCommand, parseTargetCommand } from './ledger-commands.js';
-import { parseAppointmentRequest, parseStandaloneAppointmentTime } from './appointments.js';
+import { looksLikeAppointment, parseAppointmentRequest, parseStandaloneAppointmentTime } from './appointments.js';
 import { extractReport, nonClosingReportReason } from './report-extract.js';
 import { clarifyQuestion } from './clarify.js';
 import { parseRuleReadQuery } from './read-query.js';
@@ -31,11 +31,14 @@ import {
   hasPendingDeferralClause,
   isStandalonePendingDeferral,
   resolveTriageMode,
+  TOO_LONG_INPUT_REPLY,
+  TRIAGE_MAX_INPUT_CHARS,
   triageAuditOf,
   tryFastPathTriage,
   type TriageAuditInfo,
   type TriageDecision,
   type TriageMode,
+  type TriagePassRole,
   type TriageSessionHint,
   type TriageSoftRole,
   type TriageSource,
@@ -72,6 +75,8 @@ export interface EmployeeRouterOptions {
    * 交由外层桥接器转交 OpenDot 原生 Agent（不再强制要求 router.marketing）。
    */
   passthroughMarketing?: boolean;
+  /** Q1 方案 B：启用受控只读通用兜底通道（general_qa），将纯闲聊/能力咨询与模型干净不确定态放行给无写工具、无门店数据的通用问答工作区。默认 false。 */
+  passthroughGeneralQa?: boolean;
   /** Issue #21 仅切分诊入口的回退开关（v2 = 路线 A 单决策分诊台；legacy = 旧规则前置回退）。草稿强确认契约两模式一致。 */
   triageMode?: TriageMode;
   onRoute?: (record: RouteLogRecord) => void;
@@ -81,12 +86,12 @@ export interface MessageObservation {
   triageVersion?: string;
   routeLayer?: TriageSource;
   finalIntent?: string;
-  softRole?: TriageSoftRole;
+  softRole?: TriagePassRole;
 }
 export interface RoutedHandleResult extends HandleResult {
   requestId: string; state: TerminalState; target: RouteDecision['target']; duplicate: boolean;
   pass?: true;
-  softRole?: TriageSoftRole;
+  softRole?: TriagePassRole;
   triageAudit?: TriageAuditInfo;
   expiredReminder?: string;
   actor?: Person;
@@ -96,6 +101,7 @@ export const CHITCHAT_REPLY = '你好！我可以帮你报数（发标准清单�
 export const CLARIFY_REPLY = '没太明白要办哪件事。报数请发标准清单，例如「11号测试A店\n380（小林）」；查进度发「我的进度」；需要营销文案请直接说明要写什么。没有写入任何账目。';
 export const MULTI_REPLY = '这条里有好几件事，请分开发，一次一件（例如先发报数清单，确认后再提营销文案）。没有写入任何账目。';
 export const MARKETING_UNAVAILABLE = '营销内容功能当前未开放，或你没有这项权限。这条没有处理，也没有写入任何账目。';
+export const GROUP_CHAT_PRIVACY_GUARD_REPLY = '为保护门店和个人业绩隐私，群聊内暂不办理报数、查业绩、查进度、预约登记或店长复盘；请私聊我办理。群内 @我 可以帮你写文案、查接待/投流话术或做培训答疑。';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /**
@@ -106,10 +112,11 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
   loop: (input: EmployeeMessage, preflightReply?: PreflightReply) => Promise<EmployeeLoopResult>) {
   const router = { ...options.router };
   const passthroughMarketing = router.passthroughMarketing === true;
+  const passthroughGeneralQa = router.passthroughGeneralQa === true;
   const triageMode: TriageMode = router.triageMode ?? resolveTriageMode();
   type EntryWorkResult = WorkResult & {
     pass?: true;
-    softRole?: TriageSoftRole;
+    softRole?: TriagePassRole;
     triageAudit?: TriageAuditInfo;
     expiredReminder?: string;
     actor?: Person;
@@ -119,7 +126,7 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
   };
   type EntryTerminal = import('./request-budget.js').Terminal & {
     pass?: true;
-    softRole?: TriageSoftRole;
+    softRole?: TriagePassRole;
     triageAudit?: TriageAuditInfo;
     expiredReminder?: string;
     actor?: Person;
@@ -211,7 +218,7 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
     void pendingArrival.then(value => { pendingSequence = value.sequence; }, () => {});
     input = { ...input, pendingArrival };
     const requestId = typeof input.messageId === 'string' && input.messageId.trim() ? input.messageId : `anonymous-${++anonymous}`;
-    const fingerprint = hash([input.memberId, input.sessionId ?? null, input.bindingVersion ?? null, input.text]);
+    const fingerprint = hash([input.memberId, input.sessionId ?? null, input.bindingVersion ?? null, input.chatType ?? 'single', input.text]);
     log.inbound(requestId);
     let decision: RouteDecision = { target: 'clarify', label: 'clarify', intents: [] };
     let modelCalled = false;
@@ -242,6 +249,243 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
       const today = businessDate(options.now(), cutoff, timeZone);
       const marketing = router.marketing;
       const marketingEnabled = Boolean(marketing?.enabled || passthroughMarketing);
+
+      const isMalformedStandardReportAttempt = (text: string): boolean =>
+        isStandardAmountLine(text)
+        || hasNonCustomerStandardLabel(text)
+        || /^[\u4e00-\u9fa5]{1,8}\s*[:：]\s*\d+(?:\.\d+)?(?:\s*[（(][^（）()]{1,16}[）)])?$/.test(text.trim());
+
+      const passGeneralQaOrFallback = async (
+        source: TriageSource,
+        fallbackReply: string,
+        fallbackKind: 'ask' | 'reply' = 'reply',
+        fallbackMarkInterleaved = false,
+      ): Promise<EntryWorkResult> => {
+        if (!passthroughMarketing || !passthroughGeneralQa || !marketingEnabled) {
+          return preflightResponse(fallbackReply, fallbackKind, fallbackMarkInterleaved);
+        }
+        const granted = await marketingActor(input.memberId);
+        if (!granted) {
+          return preflightResponse(fallbackReply, fallbackKind, fallbackMarkInterleaved);
+        }
+        const qaAudit: TriageAuditInfo = {
+          triageVersion: triageMode,
+          routeLayer: source,
+          finalIntent: 'general_qa',
+          softRole: 'general_qa',
+        };
+        triageAudit = qaAudit;
+        decision = { target: 'marketing', label: 'marketing', intents: ['marketing'] };
+        const prepared = await loop(
+          { ...input, signal: child.signal, deadline: child.deadline },
+          { text: '', kind: 'reply', markInterleaved: true },
+        );
+        if (!prepared.newMessagePrepared) {
+          return {
+            reply: prepared.replies.join('\n'),
+            target: 'store',
+            ...(prepared.access ? { access: prepared.access } : {}),
+            triageAudit: qaAudit,
+          };
+        }
+        if (child.signal.aborted || performance.now() >= child.deadline) {
+          return {
+            reply: prepared.expiredReminder ? `${fallbackReply}\n${prepared.expiredReminder}` : fallbackReply,
+            triageAudit: qaAudit,
+          };
+        }
+        const verifiedActor = await marketingActor(input.memberId, granted);
+        if (!verifiedActor) {
+          return {
+            reply: prepared.expiredReminder ? `${fallbackReply}\n${prepared.expiredReminder}` : fallbackReply,
+            triageAudit: qaAudit,
+          };
+        }
+        gateReason = 'accepted';
+        return {
+          reply: '',
+          target: 'marketing',
+          access: { capability: 'marketing', storeIds: [verifiedActor.storeId] },
+          pass: true,
+          softRole: 'general_qa',
+          triageAudit: qaAudit,
+          actor: verifiedActor,
+          ...(prepared.expiredReminder ? { expiredReminder: prepared.expiredReminder } : {}),
+        };
+      };
+
+      // Q2 方案 B：群聊隐私与只读防火墙——严禁在群聊读取/写入账本、私聊草稿或店长经营快照，仅放行非敏感软岗与通用答疑。
+      if (input.chatType === 'group') {
+        const trimmedGroupText = input.text.trim();
+        if (trimmedGroupText.length > TRIAGE_MAX_INPUT_CHARS) {
+          triageAudit = { triageVersion: triageMode, routeLayer: 'guard', finalIntent: 'clarify:too_long' };
+          decision = { target: 'clarify', label: 'clarify', intents: [], ask: TOO_LONG_INPUT_REPLY };
+          return { reply: TOO_LONG_INPUT_REPLY, triageAudit };
+        }
+        const groupGuardReply = (): EntryWorkResult => {
+          triageAudit = { triageVersion: triageMode, routeLayer: 'guard', finalIntent: 'group_privacy_guard' };
+          decision = { target: 'clarify', label: 'clarify', intents: [], ask: GROUP_CHAT_PRIVACY_GUARD_REPLY };
+          gateReason = 'group_privacy_guard';
+          return { reply: GROUP_CHAT_PRIVACY_GUARD_REPLY, triageAudit };
+        };
+        const passGroupRole = async (
+          role: Exclude<TriagePassRole, 'manager_ops'>,
+          source: TriageSource,
+        ): Promise<EntryWorkResult> => {
+          const audit: TriageAuditInfo = {
+            triageVersion: triageMode,
+            routeLayer: source,
+            finalIntent: role === 'general_qa' ? 'general_qa' : 'soft_role',
+            softRole: role,
+          };
+          triageAudit = audit;
+          const granted = marketingEnabled ? await marketingActor(input.memberId) : null;
+          if (!marketingEnabled || !granted) {
+            if (role === 'general_qa') {
+              decision = { target: 'chitchat', label: 'chitchat', intents: ['chitchat'] };
+              return { reply: courtesyReply(input.text) ?? CHITCHAT_REPLY, triageAudit: audit };
+            }
+            gateReason = 'permission';
+            decision = { target: 'marketing-unavailable', label: 'marketing', intents: ['marketing'] };
+            return { reply: MARKETING_UNAVAILABLE, triageAudit: audit };
+          }
+          const verifiedActor = await marketingActor(input.memberId, granted);
+          if (!verifiedActor) {
+            gateReason = 'permission';
+            decision = { target: 'marketing-unavailable', label: 'marketing', intents: ['marketing'] };
+            return { reply: MARKETING_UNAVAILABLE, triageAudit: audit };
+          }
+          decision = { target: 'marketing', label: 'marketing', intents: ['marketing'] };
+          gateReason = 'accepted';
+          if (!passthroughMarketing) {
+            return { reply: MARKETING_UNAVAILABLE, triageAudit: audit };
+          }
+          return {
+            reply: '',
+            target: 'marketing',
+            access: { capability: 'marketing', storeIds: [verifiedActor.storeId] },
+            pass: true,
+            softRole: role,
+            triageAudit: audit,
+            actor: verifiedActor,
+          };
+        };
+        const hasGroupBlockedStoreSignal = (text: string): boolean =>
+          Boolean(
+            parseRuleReadQuery(text, today)
+            || nonClosingReportReason(text)
+            || hasCrossDomainStoreAndSoftRole(text, today)
+            || isManagedQueryPhrase(text)
+            || isStorePerfQuery(text)
+            || isSelfProgressQuery(text)
+            || pastDayReportPhrase(text, today)
+            || isMalformedStandardReportAttempt(text)
+            || parseReportText(text, today).status !== 'none'
+            || parseLooseReport(text, today).status !== 'none'
+            || extractReport(text).status !== 'none'
+            || parseTargetCommand(text, today) !== null
+            || parseCorrectionCommand(text) !== null
+            || looksLikeAppointment(text)
+            || /^入账结果(?:\s+\S+)?$/.test(text.trim()),
+          );
+
+        const groupFast = tryFastPathTriage(input.text, { businessDay: today });
+        if (groupFast) {
+          if (groupFast.kind === 'chitchat') {
+            if (passthroughMarketing && passthroughGeneralQa) {
+              return passGroupRole('general_qa', 'fast_path');
+            }
+            triageAudit = triageAuditOf(groupFast, triageMode);
+            decision = { target: 'chitchat', label: 'chitchat', intents: ['chitchat'] };
+            return { reply: courtesyReply(input.text) ?? CHITCHAT_REPLY, triageAudit };
+          }
+          return groupGuardReply();
+        }
+
+        if (triageMode === 'v2' && !isModelStub(modelClassifier)) {
+          modelAttempted = true;
+          const output = await runModelClassifier(
+            input.text,
+            modelClassifier,
+            child.signal,
+            child.deadline,
+            modelClassifyTimeoutMs,
+            diagnostic => { modelMs = diagnostic.modelMs; errorCategory = diagnostic.errorCategory; },
+          );
+          modelCalled = true;
+          const classifierTransportFailed = errorCategory !== 'none';
+          const chain = validateModelChain({ text: input.text, output });
+          if (chain.ok) {
+            const modelDecision = decisionFromModelClassification(input.text, chain.classification, today, {
+              multiReply: MULTI_REPLY,
+              clarifyReply: CLARIFY_REPLY,
+            });
+            if (modelDecision.kind === 'soft_role') {
+              if (modelDecision.softRole === 'manager_ops' || hasCrossDomainStoreAndSoftRole(input.text, today)) {
+                return groupGuardReply();
+              }
+              return passGroupRole(modelDecision.softRole, 'model');
+            }
+            if (modelDecision.kind === 'chitchat') {
+              if (passthroughMarketing && passthroughGeneralQa) {
+                return passGroupRole('general_qa', 'model');
+              }
+              triageAudit = triageAuditOf(modelDecision, triageMode);
+              decision = { target: 'chitchat', label: 'chitchat', intents: ['chitchat'] };
+              return { reply: courtesyReply(input.text) ?? CHITCHAT_REPLY, triageAudit };
+            }
+            if (modelDecision.kind === 'clarify' && modelDecision.reason === 'uncertain' && !hasGroupBlockedStoreSignal(input.text)) {
+              if (passthroughMarketing && passthroughGeneralQa) {
+                return passGroupRole('general_qa', 'model');
+              }
+              triageAudit = triageAuditOf(modelDecision, triageMode);
+              decision = { target: 'clarify', label: 'clarify', intents: [], ask: CLARIFY_REPLY };
+              return { reply: CLARIFY_REPLY, triageAudit };
+            }
+            return groupGuardReply();
+          }
+          gateReason = chain.reason;
+          if (errorCategory === 'none') errorCategory = chain.reason;
+          if (chain.reason === 'amount') {
+            return groupGuardReply();
+          }
+          if (classifierTransportFailed || chain.reason === 'schema') {
+            triageAudit = { triageVersion: triageMode, routeLayer: 'model', finalIntent: `clarify:${chain.reason === 'schema' ? 'schema' : 'uncertain'}` };
+            decision = { target: 'clarify', label: 'clarify', intents: [], ask: CLARIFY_REPLY };
+            return { reply: CLARIFY_REPLY, triageAudit };
+          }
+          if (hasGroupBlockedStoreSignal(input.text)) {
+            return groupGuardReply();
+          }
+          if (passthroughMarketing && passthroughGeneralQa) {
+            return passGroupRole('general_qa', 'model');
+          }
+          triageAudit = { triageVersion: triageMode, routeLayer: 'model', finalIntent: 'clarify:uncertain' };
+          decision = { target: 'clarify', label: 'clarify', intents: [], ask: CLARIFY_REPLY };
+          return { reply: CLARIFY_REPLY, triageAudit };
+        }
+
+        if (hasGroupBlockedStoreSignal(input.text)) {
+          return groupGuardReply();
+        }
+        const groupRule = classifyIntent(input.text, { businessDay: today });
+        if (groupRule.intents.some(isStoreIntent)) {
+          return groupGuardReply();
+        }
+        if (groupRule.label === 'marketing' || hasSoftRoleWords(input.text)) {
+          const role = classifySoftRoleRule(input.text);
+          if (role === 'manager_ops') {
+            return groupGuardReply();
+          }
+          return passGroupRole(role, 'rule_fallback');
+        }
+        if (passthroughMarketing && passthroughGeneralQa) {
+          return passGroupRole('general_qa', 'rule_fallback');
+        }
+        triageAudit = { triageVersion: triageMode, routeLayer: 'rule_fallback', finalIntent: 'clarify:no_signal' };
+        decision = { target: 'clarify', label: 'clarify', intents: [], ask: CLARIFY_REPLY };
+        return { reply: CLARIFY_REPLY, triageAudit };
+      }
 
       const buildSessionHint = async (): Promise<{ hint: TriageSessionHint; askedCustomer: boolean }> => {
         const actor = await options.store.getPersonByMember(input.memberId);
@@ -301,6 +545,9 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
         }
         if (td.kind === 'chitchat') {
           decision = { target: 'chitchat', label: 'chitchat', intents: ['chitchat'] };
+          if (passthroughMarketing && passthroughGeneralQa) {
+            return passGeneralQaOrFallback(td.source, courtesyReply(input.text) ?? CHITCHAT_REPLY);
+          }
           return preflightResponse(courtesyReply(input.text) ?? CHITCHAT_REPLY);
         }
         if (td.kind === 'multi_intent') {
@@ -476,6 +723,7 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
           return executeTriageDecision(modelDecision);
         }
         // 模型返回 unknown / 超时 / 畸形 JSON / 脏金额：绝不回退到猜预约或猜报单写流！
+        const classifierTransportFailed = errorCategory !== 'none';
         gateReason = chain.reason;
         if (errorCategory === 'none') errorCategory = chain.reason;
         if (chain.reason === 'amount') {
@@ -517,6 +765,17 @@ export function createEmployeeEntry(options: WecomBotHandlerOptions & { router?:
         if (refused) {
           triageAudit = { triageVersion: triageMode, routeLayer: 'guard', finalIntent: 'refusal' };
           return preflightResponse(refused);
+        }
+        // Q1 方案 B：仅在分诊模型正常返回「不确定」（非超时/网络异常/格式损坏），且排除报单/过去日期等店务格式误判后，放行给受控只读通用兜底通道。
+        if (
+          passthroughMarketing
+          && passthroughGeneralQa
+          && !classifierTransportFailed
+          && chain.reason === 'uncertain'
+          && !isMalformedStandardReportAttempt(input.text)
+          && !pastDayReportPhrase(input.text, today)
+        ) {
+          return passGeneralQaOrFallback('model', CLARIFY_REPLY, 'ask', true);
         }
         return executeTriageDecision({
           kind: 'clarify',

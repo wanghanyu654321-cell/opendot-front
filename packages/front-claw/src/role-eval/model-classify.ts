@@ -221,8 +221,12 @@ export function validateModelChain(input: {
   if (isUncertain(parsed)) return { ok: false, reason: 'uncertain', ask: UNSURE };
   const utterance = guardUtteranceAmounts(input.text, input.context);
   const slot = parsed.slots.amountText !== undefined ? centsFromModelSlot(parsed.slots.amountText, input.context ?? 'free') : null;
-  // 门②：句中或槽位金额不安全 → 追问。写类意图（报/改）尤其不能带脏金额执行。
-  const writeIntent = parsed.intent === 'report' || parsed.intent === 'amend' || parsed.action === 'amend' || parsed.action === 'report';
+  // 门②：句中或槽位金额不安全 → 追问。涉及金额的写类意图（报/改/设目标）尤其不能带脏金额执行；
+  // 预约类意图（intent/object === 'appointment'）不涉及账本金额，不得被无数字句子的金额校验拦停。
+  const isAppointmentIntent = parsed.intent === 'appointment' || parsed.object === 'appointment';
+  const writeIntent = !isAppointmentIntent && (
+    parsed.intent === 'report' || parsed.intent === 'amend' || parsed.action === 'amend' || parsed.action === 'report'
+  );
   if (slot) {
     if (!slot.ok) {
       return { ok: false, reason: 'amount', ask: clarifyQuestion(guardIssueToReason(slot.issue), slot.text), issue: guardIssueToReason(slot.issue) };

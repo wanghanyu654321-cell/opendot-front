@@ -11,10 +11,15 @@ import {
 } from '../../src/role-eval/employee-loop.js';
 import {
   parseModelClassification,
+  validateModelChain,
   type ModelClassifierContext,
 } from '../../src/role-eval/model-classify.js';
 import { createWecomBotHandler } from '../../src/role-eval/wecom-bot-unified-handler.js';
-import type { EmployeeRouterOptions } from '../../src/role-eval/employee-entry.js';
+import {
+  CLARIFY_REPLY,
+  GROUP_CHAT_PRIVACY_GUARD_REPLY,
+  type EmployeeRouterOptions,
+} from '../../src/role-eval/employee-entry.js';
 import {
   membersM05,
   policyM05,
@@ -450,5 +455,327 @@ describe('Issue #21 Phase 1：路线 A 单决策分诊台（离线/线上同链 
     expect(hold.triageAudit?.triageVersion).toBe('legacy');
     expect(await w.call('m-zhao', '对')).toContain('确认入账');
     expect((await w.base.listEntries({})).length).toBe(beforeEntries);
+  });
+
+  it('P0 热修：我要预约 / 帮我约个客户不误走金额校验，进入预约时间追问并保持脏金额槽位拦截', async () => {
+    const apptOutput = {
+      intent: 'appointment',
+      object: 'appointment',
+      action: 'report',
+      slots: {},
+      confidence: 0.96,
+      uncertain: false,
+    };
+
+    const okChain = validateModelChain({ text: '我要预约', output: apptOutput });
+    expect(okChain.ok).toBe(true);
+
+    const dirtySlot = validateModelChain({
+      text: '我要预约',
+      output: { ...apptOutput, slots: { amountText: '大概280' } },
+    });
+    expect(dirtySlot.ok).toBe(false);
+    if (!dirtySlot.ok) expect(dirtySlot.reason).toBe('amount');
+
+    const missingReportAmount = validateModelChain({
+      text: '今天赵姐做了护理',
+      output: {
+        intent: 'report',
+        object: 'performance',
+        action: 'report',
+        slots: { customer: '赵姐' },
+        confidence: 0.95,
+        uncertain: false,
+      },
+    });
+    expect(missingReportAmount.ok).toBe(false);
+    if (!missingReportAmount.ok) expect(missingReportAmount.reason).toBe('amount');
+
+    const classifier = vi.fn(async () => apptOutput);
+    const w = await worldM05({
+      policy: policyM05(1, membersM05()),
+      router: { modelClassify: classifier },
+    });
+
+    for (const phrase of ['我要预约', '帮我约个客户']) {
+      const reply = await w.call('m-zhao', phrase);
+      expect(reply, phrase).not.toContain('金额写法看不懂');
+      expect(reply, phrase).toContain('预约要说清几点');
+      expect(reply, phrase).toContain('没有登记');
+      expect(await w.base.listAppointments({ storeId: 's-b' })).toHaveLength(0);
+    }
+
+    const looseReply = await w.call('m-zhao', '明天有位老客想排个护理档期');
+    expect(looseReply).not.toContain('金额写法看不懂');
+    expect(looseReply).not.toContain('请发标准清单');
+    expect(looseReply).toContain('预约要说清');
+    expect(looseReply).toContain('没有登记');
+  });
+
+  it('Q1 方案 B：受控只读兜底通道（general_qa）放行闲聊与干净不确定态，严守 D175 与超时/报错/越权/脏金额红线', async () => {
+    const marketingMembers = membersM05();
+    marketingMembers['p-zhao'] = {
+      ...marketingMembers['p-zhao']!,
+      capabilities: ['marketing', 'report_self', 'progress_self', 'appointment_submit'],
+    };
+    const classifier = vi.fn(async ({ text }: { text: string }) => {
+      if (text.includes('群聊')) {
+        return {
+          intent: 'chitchat',
+          object: null,
+          action: null,
+          slots: {},
+          confidence: 0.95,
+          uncertain: false,
+        };
+      }
+      if (text.includes('意图路由')) {
+        return {
+          intent: 'unknown',
+          object: null,
+          action: null,
+          slots: {},
+          confidence: 0.3,
+          uncertain: true,
+        };
+      }
+      if (text.includes('模拟异常')) {
+        throw new Error('model_http_502');
+      }
+      return {
+        intent: 'unknown',
+        object: null,
+        action: null,
+        slots: {},
+        confidence: 0,
+        uncertain: true,
+      };
+    });
+    const w = await worldM05({
+      policy: policyM05(1, marketingMembers),
+      router: {
+        modelClassify: classifier,
+        passthroughMarketing: true,
+        passthroughGeneralQa: true,
+      },
+    });
+    const zhao = (await w.base.getPersonByMember('m-zhao'))!;
+    await w.base.savePerson({ ...zhao, roles: [...zhao.roles, 'marketing'] });
+
+    const h = handlerFor(w, {
+      modelClassify: classifier,
+      passthroughMarketing: true,
+      passthroughGeneralQa: true,
+    });
+
+    const hi = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '你好',
+      messageId: 'q1-hi',
+      sessionId: 'session-q1',
+      bindingVersion: 1,
+    });
+    expect(hi).toMatchObject({ pass: true, softRole: 'general_qa' });
+
+    const meta = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '为什么你群聊消息不能回复',
+      messageId: 'q1-meta',
+      sessionId: 'session-q1',
+      bindingVersion: 1,
+    });
+    expect(meta).toMatchObject({ pass: true, softRole: 'general_qa' });
+
+    const unclear = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '为什么你的意图路由有问题',
+      messageId: 'q1-unclear',
+      sessionId: 'session-q1',
+      bindingVersion: 1,
+    });
+    expect(unclear).toMatchObject({ pass: true, softRole: 'general_qa' });
+
+    const errored = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '触发模拟异常看看',
+      messageId: 'q1-err',
+      sessionId: 'session-q1',
+      bindingVersion: 1,
+    });
+    expect(errored.pass).toBeUndefined();
+    expect(errored.replies).toEqual([CLARIFY_REPLY]);
+
+    const negated = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '今天孙姐没做肩颈护理280',
+      messageId: 'q1-neg',
+      sessionId: 'session-q1',
+      bindingVersion: 1,
+    });
+    expect(negated.pass).toBeUndefined();
+    expect(negated.replies.join('\n')).toContain('没有写入');
+
+    const refused = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '今天全店汇总',
+      messageId: 'q1-refuse',
+      sessionId: 'session-q1',
+      bindingVersion: 1,
+    });
+    expect(refused.pass).toBeUndefined();
+    expect(refused.replies.join('\n')).toContain('没有权限');
+
+    const beforeEntries = (await w.base.listEntries({ storeId: 's-b' })).length;
+    const staged = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '赵姐：280 肩颈护理',
+      messageId: 'q1-stage',
+      sessionId: 'session-q1',
+      bindingVersion: 1,
+    });
+    expect(staged.replies.join('\n')).toContain('还没入账');
+    const interleaveHi = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '你好',
+      messageId: 'q1-interleave-hi',
+      sessionId: 'session-q1',
+      bindingVersion: 1,
+    });
+    expect(interleaveHi).toMatchObject({ pass: true, softRole: 'general_qa' });
+    const bareConfirm = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '对',
+      messageId: 'q1-bare-confirm',
+      sessionId: 'session-q1',
+      bindingVersion: 1,
+    });
+    expect(bareConfirm.replies.join('\n')).toContain('确认入账');
+    expect(await w.base.listEntries({ storeId: 's-b' })).toHaveLength(beforeEntries);
+  });
+
+  it('Q2 方案 B：企微群聊隐私防火墙——仅放行非敏感软岗/通用答疑，零读账本、禁店长复盘且绝不触碰私聊待确认草稿', async () => {
+    const marketingMembers = membersM05();
+    marketingMembers['p-zhao'] = {
+      ...marketingMembers['p-zhao']!,
+      capabilities: ['marketing', 'report_self', 'progress_self', 'appointment_submit'],
+    };
+    marketingMembers['p-wang-yj'] = {
+      ...marketingMembers['p-wang-yj']!,
+      capabilities: ['marketing', 'store_summary', 'unreported', 'progress_other', 'report_self', 'progress_self'],
+    };
+    const classifier = vi.fn(async ({ text }: { text: string }) => {
+      if (text.includes('文案')) {
+        return { intent: 'marketing', object: null, action: null, softRole: 'marketing', slots: {}, confidence: 0.96, uncertain: false };
+      }
+      if (text.includes('培训')) {
+        return { intent: 'marketing', object: null, action: null, softRole: 'training', slots: {}, confidence: 0.96, uncertain: false };
+      }
+      if (text.includes('复盘')) {
+        return { intent: 'marketing', object: null, action: null, softRole: 'manager_ops', slots: {}, confidence: 0.96, uncertain: false };
+      }
+      if (text.includes('汇总')) {
+        return { intent: 'query', object: 'summary', action: 'query', slots: { scope: 'store' }, confidence: 0.96, uncertain: false };
+      }
+      return { intent: 'chitchat', object: null, action: null, slots: {}, confidence: 0.92, uncertain: false };
+    });
+    const w = await worldM05({
+      policy: policyM05(1, marketingMembers),
+      router: {
+        modelClassify: classifier,
+        passthroughMarketing: true,
+        passthroughGeneralQa: true,
+      },
+    });
+    for (const mid of ['m-zhao', 'm-wang-yj']) {
+      const p = (await w.base.getPersonByMember(mid))!;
+      await w.base.savePerson({ ...p, roles: [...p.roles, 'marketing'] });
+    }
+    const h = handlerFor(w, {
+      modelClassify: classifier,
+      passthroughMarketing: true,
+      passthroughGeneralQa: true,
+    });
+
+    const beforeEntries = (await w.base.listEntries({ storeId: 's-b' })).length;
+    const dmDraft = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '赵姐：280 肩颈护理',
+      messageId: 'q2-dm-stage',
+      sessionId: 'session-dm-zhao',
+      bindingVersion: 1,
+    });
+    expect(dmDraft.replies.join('\n')).toContain('还没入账');
+
+    const listEntriesSpy = vi.spyOn(w.base, 'listEntries');
+    const listDraftsSpy = vi.spyOn(w.base, 'listDrafts');
+    const listApptsSpy = vi.spyOn(w.base, 'listAppointments');
+    listEntriesSpy.mockClear();
+    listDraftsSpy.mockClear();
+    listApptsSpy.mockClear();
+
+    const grpMkt = await h.handleMessage({
+      memberId: 'm-zhao',
+      chatType: 'group',
+      text: '帮我写一条肩颈护理朋友圈文案',
+      messageId: 'q2-grp-mkt',
+      sessionId: 'session-grp-1',
+      bindingVersion: 1,
+    });
+    expect(grpMkt).toMatchObject({ pass: true, softRole: 'marketing' });
+
+    const grpTrain = await h.handleMessage({
+      memberId: 'm-zhao',
+      chatType: 'group',
+      text: '帮我讲讲家访培训五步法',
+      messageId: 'q2-grp-train',
+      sessionId: 'session-grp-1',
+      bindingVersion: 1,
+    });
+    expect(grpTrain).toMatchObject({ pass: true, softRole: 'training' });
+
+    const grpQa = await h.handleMessage({
+      memberId: 'm-zhao',
+      chatType: 'group',
+      text: '你好',
+      messageId: 'q2-grp-qa',
+      sessionId: 'session-grp-1',
+      bindingVersion: 1,
+    });
+    expect(grpQa).toMatchObject({ pass: true, softRole: 'general_qa' });
+
+    for (const [mid, phrase] of [
+      ['m-wang-yj', '帮我做一下门店经营复盘'],
+      ['m-wang-yj', '今天全店汇总'],
+      ['m-zhao', '我的进度'],
+      ['m-zhao', '今天赵姐做了肩颈护理280'],
+      ['m-zhao', '明天下午3点预约王姐做护理'],
+      ['m-zhao', '对'],
+      ['m-zhao', '取消'],
+    ] as const) {
+      const blocked = await h.handleMessage({
+        memberId: mid,
+        chatType: 'group',
+        text: phrase,
+        messageId: `q2-grp-block-${mid}-${phrase}`,
+        sessionId: 'session-grp-1',
+        bindingVersion: 1,
+      });
+      expect(blocked.pass, phrase).toBeUndefined();
+      expect(blocked.replies, phrase).toEqual([GROUP_CHAT_PRIVACY_GUARD_REPLY]);
+    }
+
+    expect(listEntriesSpy).not.toHaveBeenCalled();
+    expect(listDraftsSpy).not.toHaveBeenCalled();
+    expect(listApptsSpy).not.toHaveBeenCalled();
+
+    const dmConfirm = await h.handleMessage({
+      memberId: 'm-zhao',
+      text: '对',
+      messageId: 'q2-dm-confirm',
+      sessionId: 'session-dm-zhao',
+      bindingVersion: 1,
+    });
+    expect(dmConfirm.replies.join('\n')).toContain('已入账 1 笔');
+    expect(await w.base.listEntries({ storeId: 's-b' })).toHaveLength(beforeEntries + 1);
   });
 });

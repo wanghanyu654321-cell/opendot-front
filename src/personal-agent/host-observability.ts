@@ -44,7 +44,8 @@ export interface WeComPrecheckTelemetry {
     | 'marketing'
     | 'training'
     | 'manager_ops'
-    | 'reception_ads';
+    | 'reception_ads'
+    | 'general_qa';
   readonly tier?: 'employee' | 'manager' | 'owner';
   readonly readonlyContextInjected?: boolean;
   readonly triageVersion?: string;
@@ -116,7 +117,7 @@ const WECOM_OUTCOME_KINDS = new Set<WeComPrecheckTelemetry['outcomeKind']>([
 ]);
 const WECOM_TARGET_ROLES = new Set<
   NonNullable<WeComPrecheckTelemetry['targetRole']>
->(['marketing', 'training', 'manager_ops', 'reception_ads']);
+>(['marketing', 'training', 'manager_ops', 'reception_ads', 'general_qa']);
 const WECOM_TIERS = new Set<NonNullable<WeComPrecheckTelemetry['tier']>>([
   'employee',
   'manager',

@@ -51,6 +51,7 @@ import {
   createWeComConnection,
   type WeComConnection,
   type WeComConnectionConfig,
+  type WeComConnectionHealthSnapshot,
   type WeComDeliveryOutcomeEvent,
   type WeComDeliveryOutcomeListener,
   type WeComOutboundAuthorizePort,
@@ -58,6 +59,7 @@ import {
 } from './wecom.js';
 
 export type {
+  WeComConnectionHealthSnapshot,
   WeComDeliveryOutcomeEvent,
   WeComDeliveryOutcomeListener,
   WeComOutboundAuthorizePort,
@@ -217,6 +219,8 @@ export interface IMChannel {
   /** Clear the ack reaction owned by one exact inbound input. */
   clearAckReaction?(chatId: string, inputMessageId: string): Promise<void>;
   isConnected(): boolean;
+  /** Optional WeCom long-connection health snapshot (zero secrets). */
+  getWeComHealthSnapshot?(): WeComConnectionHealthSnapshot;
   syncGroups?(): Promise<void>;
   /** Create a streaming card session for real-time card updates (Feishu or DingTalk) */
   createStreamingSession?(
@@ -1526,6 +1530,22 @@ export function createWeComChannel(
 
     isConnected(): boolean {
       return inner?.isConnected() ?? false;
+    },
+
+    getWeComHealthSnapshot(): WeComConnectionHealthSnapshot {
+      if (inner) {
+        return inner.getHealthSnapshot();
+      }
+      return {
+        connected: false,
+        leaseHeld: false,
+        state: 'disconnected',
+        reconnectAttempts: 0,
+        lastDisconnectReason: null,
+        lastError: null,
+        lastConnectedAt: null,
+        lastDisconnectedAt: null,
+      };
     },
   };
 

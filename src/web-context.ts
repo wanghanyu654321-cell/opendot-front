@@ -19,6 +19,7 @@ import {
   getSessionWithUser,
 } from './db.js';
 import type { WhatsAppConnectionState } from './whatsapp.js';
+import type { WeComRuntimeHealthSnapshot } from './wecom-front-claw-runtime.js';
 import type { ChannelAccount } from './types.js';
 import type { ChannelAccountSecret } from './channel-account-secrets.js';
 
@@ -129,6 +130,7 @@ export interface WebDeps {
     userId: string,
     accountId?: string,
   ) => WhatsAppConnectionState;
+  getWeComHealth?: () => WeComRuntimeHealthSnapshot | null;
   /** Hard logout: clears WhatsApp auth state on disk so next enable starts fresh. */
   logoutUserWhatsApp?: (userId: string, accountId?: string) => Promise<void>;
   processAgentConversation?: (

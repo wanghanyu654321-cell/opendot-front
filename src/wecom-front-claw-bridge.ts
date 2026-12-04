@@ -25,6 +25,8 @@ export interface WeComInboundTextEvent {
   readonly messageId: string;
   readonly text: string;
   readonly createTime?: number;
+  readonly chatType?: 'single' | 'group';
+  readonly chatId?: string;
 }
 
 export type WeComSoftRole =
@@ -32,6 +34,8 @@ export type WeComSoftRole =
   | 'training'
   | 'manager_ops'
   | 'reception_ads';
+
+export type WeComTargetRole = WeComSoftRole | 'general_qa';
 
 /**
  * Issue #20：门店当地时钟与业务日锚点（只读、不含账本数据），统一供 4 个企微软岗排期与日期换算使用。
@@ -117,8 +121,8 @@ export interface WeComOutboundAuthRequest {
   readonly corpId?: string;
   readonly memberId: string;
   readonly storeId?: string;
-  readonly capability?: WeComSoftRole;
-  readonly targetRole?: WeComSoftRole;
+  readonly capability?: WeComTargetRole;
+  readonly targetRole?: WeComTargetRole;
 }
 
 export type WeComOutboundAuthResult =
@@ -279,7 +283,9 @@ export interface WeComWorkspaceLookupContext {
   readonly memberId: string;
   readonly storeId: string;
   readonly displayName: string;
-  readonly targetRole?: WeComSoftRole;
+  readonly targetRole?: WeComTargetRole;
+  readonly chatType?: 'single' | 'group';
+  readonly chatId?: string;
 }
 
 export interface TargetProfileLookupContext extends WeComWorkspaceLookupContext {
@@ -342,14 +348,14 @@ export interface WeComFrontClawBridgeOptions {
     triageVersion?: string;
     routeLayer?: string;
     finalIntent?: string;
-    softRole?: WeComSoftRole;
+    softRole?: WeComTargetRole;
   }) => void;
   /** 旁路脱敏审计回调：为快通道、拒绝与放行路径统一透出可信身份 tier / storeId 与门店时钟锚点（不改变 precheck 返回契约）。 */
   readonly onPrecheckAudit?: (record: {
     readonly messageId: string;
     readonly storeId?: string;
     readonly tier?: BridgePerson['tier'];
-    readonly targetRole?: WeComSoftRole;
+    readonly targetRole?: WeComTargetRole;
     readonly workspaceJid?: string;
     readonly storeClock?: WeComStoreClockContext;
     readonly triageVersion?: string;
@@ -440,6 +446,8 @@ export const BRIDGE_AGENT_GUARDRAIL_DENIED_REPLY =
 
 const MANAGER_REVIEW_DENIED_REPLY =
   '店长经营复盘仅对本店店长或老板开放，你当前没有这项权限。没有读取或写入任何账目。';
+export const GROUP_CHAT_PRIVACY_GUARD_REPLY =
+  '为保护门店和个人业绩隐私，群聊内暂不办理报数、查业绩、查进度、预约登记或店长复盘；请私聊我办理。群内 @我 可以帮你写文案、查接待/投流话术或做培训答疑。';
 
 export const SAFE_MARKETING_DISALLOWED_TOOLS = [
   'Bash',
@@ -509,7 +517,7 @@ const MODEL_CLASSIFIER_SYSTEM_PROMPT = [
   '- 改账：intent="amend", object="entry", action="amend"；撤回/作废：intent="withdraw", object="entry", action="cancel"。',
   '- 预约：新建/取消用 intent="appointment", object="appointment", action="report"|"cancel"；查已有预约用 intent="query", object="appointment", action="query"（问全店/全体/店里全部预约设 slots.scope="store"，问本人设 slots.scope="self"，只问数量设 slots.countOnly=true，日期放 slots.period）。目标设置用 intent="target", object="target", action="report"|"amend"。',
   '- 跨类多意图（同一句既要查账/报数又要写营销文案或复盘建议）：intent="multi_intent", object=null, action=null, slots={}。',
-  '- 客套闲聊：intent="chitchat", object=null, action=null, slots={}。',
+  '- 客套闲聊、能力咨询或助手使用问答（如「你好」「你能做什么」「群聊怎么用」「为什么刚才没回复」）：intent="chitchat", object=null, action=null, slots={}。',
   '- 非账本软岗咨询统一用 intent="marketing", object=null, action=null, slots={} 并标明 softRole：',
   '  * marketing：朋友圈/小红书/短视频文案、选题、内容排期；',
   '  * reception_ads：接待欢迎话术、顾客异议/嫌贵/客诉安抚、美团/大众点评团购与投流诊断/投流复盘；',
@@ -875,12 +883,12 @@ interface RoutedResult {
     | 'clarify';
   duplicate?: boolean;
   pass?: true;
-  softRole?: WeComSoftRole;
+  softRole?: WeComTargetRole;
   triageAudit?: {
     triageVersion: string;
     routeLayer: string;
     finalIntent: string;
-    softRole?: WeComSoftRole;
+    softRole?: WeComTargetRole;
   };
   expiredReminder?: string;
   actor?: BridgePerson;
@@ -1576,6 +1584,8 @@ export async function createWeComFrontClawBridge(
     },
     router: {
       passthroughMarketing: true,
+      passthroughGeneralQa:
+        (env.FRONT_CLAW_WECOM_GENERAL_QA_ENABLED ?? '1').trim() !== '0',
       budgetMs,
       modelClassifyTimeoutMs: effectiveModelTimeoutMs,
       ...(options.triageMode
@@ -2169,7 +2179,7 @@ export async function createWeComFrontClawBridge(
     const { binding, person } = resolved.identity;
     const emitPrecheckAudit = (
       candidate: BridgePerson,
-      targetRole?: WeComSoftRole,
+      targetRole?: WeComTargetRole,
       extra?: {
         workspaceJid?: string;
         storeClock?: WeComStoreClockContext;
@@ -2228,19 +2238,34 @@ export async function createWeComFrontClawBridge(
     const controller = new AbortController();
     const deadline = performance.now() + budgetMs;
 
+    const isGroupChat =
+      event.chatType === 'group' && Boolean(event.chatId?.trim());
+    const groupChatId = isGroupChat ? event.chatId!.trim() : undefined;
+
     const result = await boot.handler.handleMessage({
       memberId: event.memberId,
       text: event.text,
       messageId: event.messageId,
+      ...(isGroupChat ? { chatType: 'group' as const } : {}),
       ...(arrivedAt ? { arrivedAt } : {}),
       pendingArrival,
-      sessionId: sha([
-        'opendot',
-        binding.corpId,
-        event.botId,
-        event.memberId,
-        binding.accountId,
-      ]),
+      sessionId: isGroupChat
+        ? sha([
+            'opendot',
+            binding.corpId,
+            event.botId,
+            'group',
+            groupChatId!,
+            event.memberId,
+            binding.accountId,
+          ])
+        : sha([
+            'opendot',
+            binding.corpId,
+            event.botId,
+            event.memberId,
+            binding.accountId,
+          ]),
       binding: Object.freeze(structuredClone(binding)),
       validateBinding,
       channelActive: () => !closing && !closed && isLeaseHeld(),
@@ -2272,8 +2297,15 @@ export async function createWeComFrontClawBridge(
         };
       }
       // Issue #21：优先消费分诊层产出的 softRole，不再由桥接层二次覆盖；经营快照授权仍严格走 M03。
-      const targetRole = result.softRole ?? classifyWeComSoftRole(event.text);
+      const targetRole: WeComTargetRole =
+        result.softRole ?? classifyWeComSoftRole(event.text);
       emitPrecheckAudit(actor, targetRole, { triageAudit: result.triageAudit });
+      if (isGroupChat && targetRole === 'manager_ops') {
+        return {
+          kind: 'handled',
+          replies: [GROUP_CHAT_PRIVACY_GUARD_REPLY],
+        };
+      }
       const canReview = async (candidate: BridgePerson): Promise<boolean> =>
         candidate.tier !== 'employee' &&
         decideManagerReview(await readPolicy(), candidate, candidate.storeId)
@@ -2292,6 +2324,9 @@ export async function createWeComFrontClawBridge(
         storeId: actor.storeId,
         displayName: actor.displayName,
         targetRole,
+        ...(isGroupChat && groupChatId
+          ? { chatType: 'group' as const, chatId: groupChatId }
+          : {}),
       };
       const workspaceJid = await options.resolveWorkspaceJid?.(lookupCtx);
 
@@ -2495,7 +2530,15 @@ export async function createWeComFrontClawBridge(
     const pendingArrival = mods.pendingOrder.capturePendingArrival(boot.store);
     void pendingArrival.catch(() => {});
 
-    const queueKey = sha([frozenEvent.botId ?? '', frozenEvent.memberId ?? '']);
+    const queueKey =
+      frozenEvent.chatType === 'group' && frozenEvent.chatId?.trim()
+        ? sha([
+            frozenEvent.botId ?? '',
+            'group',
+            frozenEvent.chatId.trim(),
+            frozenEvent.memberId ?? '',
+          ])
+        : sha([frozenEvent.botId ?? '', frozenEvent.memberId ?? '']);
     const previous = employeeQueues.get(queueKey) ?? Promise.resolve();
 
     let resolveOutcome!: (outcome: WeComPrecheckOutcome) => void;
@@ -2557,7 +2600,8 @@ export async function createWeComFrontClawBridge(
         (targetRole !== 'marketing' &&
           targetRole !== 'training' &&
           targetRole !== 'manager_ops' &&
-          targetRole !== 'reception_ads') ||
+          targetRole !== 'reception_ads' &&
+          targetRole !== 'general_qa') ||
         (req.capability !== undefined &&
           req.capability !== 'marketing' &&
           req.capability !== targetRole)

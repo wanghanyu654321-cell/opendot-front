@@ -19,6 +19,13 @@ import {
 
 // ─── Cross-Issue Contract Types (Issue #2, #3 & #6) ─────────────
 
+export type WeComTargetRole =
+  | 'marketing'
+  | 'training'
+  | 'manager_ops'
+  | 'reception_ads'
+  | 'general_qa';
+
 export interface WeComInboundTextEvent {
   readonly reqId: string;
   readonly botId: string;
@@ -27,6 +34,8 @@ export interface WeComInboundTextEvent {
   readonly messageId: string;
   readonly text: string;
   readonly createTime?: number;
+  readonly chatType?: 'single' | 'group';
+  readonly chatId?: string;
 }
 
 export type WeComPrecheckOutcome =
@@ -46,11 +55,7 @@ export type WeComPrecheckOutcome =
         tier: 'employee' | 'manager' | 'owner';
         bindingVersion: number;
       }>;
-      readonly targetRole?:
-        | 'marketing'
-        | 'training'
-        | 'manager_ops'
-        | 'reception_ads';
+      readonly targetRole?: WeComTargetRole;
       readonly workspaceJid?: string;
       readonly expiredReminder?: string;
       readonly readonlyContext?: string;
@@ -64,6 +69,8 @@ type AdmittedWeComScope = {
   readonly principal: NonNullable<
     Extract<WeComPrecheckOutcome, { kind: 'pass' }>['principal']
   >;
+  readonly memberId: string;
+  readonly chatType: 'single' | 'group';
   readonly accountId: string;
   readonly storeId: string;
   readonly targetRole: NonNullable<
@@ -163,12 +170,20 @@ export interface WeComConnectionConfig {
   disconnectClient?: (client: WeComSdkClient) => void;
   /** Bounded ACK timeout in ms for reply/notify (1..4000, default 3000) */
   sendTimeoutMs?: number;
+  /** Max WSClient reconnect attempts after transient disconnect (-1 = infinite, default -1) */
+  maxReconnectAttempts?: number;
+  /** Base reconnect delay in ms for WSClient exponential backoff (default 2000) */
+  reconnectIntervalMs?: number;
   /** Optional periodic lease held() check interval in ms */
   leaseCheckIntervalMs?: number;
   /** Optional periodic lease acquire() renewal interval in ms */
   leaseRenewIntervalMs?: number;
   /** Fallback corpId when precheck is omitted and inbound frame has no corpid */
   defaultCorpId?: string;
+  /** Q2 方案 B：是否开启受控群聊（仅响应 @机器人，默认 true；可由环境变量关停） */
+  groupChatEnabled?: boolean;
+  /** 可选机器人昵称白名单（用于含空格的机器人名精确剥离 @mention，如 Store Bot 助手） */
+  botMentionNames?: readonly string[];
 }
 
 export interface WeComConnectOpts {
@@ -200,6 +215,22 @@ export interface WeComConnectOpts {
   onDeliveryOutcome?: WeComDeliveryOutcomeListener;
 }
 
+export interface WeComConnectionHealthSnapshot {
+  readonly connected: boolean;
+  readonly leaseHeld: boolean;
+  readonly state:
+    | 'idle'
+    | 'connecting'
+    | 'connected'
+    | 'reconnecting'
+    | 'disconnected';
+  readonly reconnectAttempts: number;
+  readonly lastDisconnectReason: string | null;
+  readonly lastError: string | null;
+  readonly lastConnectedAt: string | null;
+  readonly lastDisconnectedAt: string | null;
+}
+
 export interface WeComConnection {
   connect(opts: WeComConnectOpts): Promise<boolean>;
   disconnect(): Promise<void>;
@@ -220,6 +251,7 @@ export interface WeComConnection {
     beforeSend: () => Promise<void>,
   ): Promise<BotSendOutcome>;
   isConnected(): boolean;
+  getHealthSnapshot(): WeComConnectionHealthSnapshot;
 }
 
 // ─── Bot Transport / SDK / Sender Primitives ────────────────────
@@ -236,6 +268,8 @@ export interface BotEvent {
   corpId?: string;
   messageId: string;
   createTime?: number;
+  chatType?: 'single' | 'group';
+  chatId?: string;
   action:
     | { kind: 'text'; text: string }
     | { kind: 'confirm'; reportId: string; hash: string; taskId?: string };
@@ -274,7 +308,66 @@ const safe = (value: unknown, max = 200): value is string =>
   value.length <= max &&
   !/[\u0000-\u0020]/.test(value);
 
-export function normalizeBotFrame(input: unknown): BotEvent {
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Q2 方案 B：企微群聊 @机器人 检测与前缀剥离。
+ * 支持三类常见格式：
+ * 1. 配置的机器人全名（含空格，如 `@Store Bot 助手 帮我写文案`）；
+ * 2. 企微客户端标准 U+2005 四分之一空格分隔（`@任意机器人名\u2005正文`）；
+ * 3. 普通空白分隔的 `@名称`（排除邮箱 `a@b.com`）。
+ */
+export function extractWeComGroupMentionText(
+  rawText: string,
+  botMentionNames?: readonly string[],
+): { readonly mentioned: boolean; readonly text: string } {
+  let working = rawText.replace(/\r\n/g, '\n');
+  let mentioned = false;
+
+  const configuredNames = (botMentionNames ?? [])
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  for (const name of configuredNames) {
+    const re = new RegExp(
+      `(?:^|(?<=[\\s,，。!！?？:：;；()（）]))@${escapeRegExp(name)}(?:[\\u2005\\s]+|(?=[,，。!！?？:：;；]|$))`,
+      'gi',
+    );
+    const next = working.replace(re, ' ');
+    if (next !== working) {
+      mentioned = true;
+      working = next;
+    }
+  }
+
+  const u2005Re =
+    /(?:^|(?<=[\s,，。!！?？:：;；()（）]))@[^\r\n\u2005]{1,64}\u2005/g;
+  const afterU2005 = working.replace(u2005Re, ' ');
+  if (afterU2005 !== working) {
+    mentioned = true;
+    working = afterU2005;
+  }
+
+  const genericMentionRe =
+    /(?:^|(?<=[\s,，。!！?？:：;；()（）]))@[^\s\u2005,，。!！?？:：;；]{1,64}(?:[\s\u2005]+|(?=[,，。!！?？:：;；]|$))/g;
+  const afterGeneric = working.replace(genericMentionRe, ' ');
+  if (afterGeneric !== working) {
+    mentioned = true;
+    working = afterGeneric;
+  }
+
+  return {
+    mentioned,
+    text: working.replace(/[ \t\u2005]{2,}/g, ' ').trim(),
+  };
+}
+
+export function normalizeBotFrame(
+  input: unknown,
+  options?: { readonly allowGroup?: boolean },
+): BotEvent {
   const record = (v: unknown): Record<string, unknown> =>
     v !== null && typeof v === 'object' && !Array.isArray(v)
       ? (v as Record<string, unknown>)
@@ -288,12 +381,17 @@ export function normalizeBotFrame(input: unknown): BotEvent {
   const body = record(frame.body);
   const from = record(body.from);
   const reqId = record(frame.headers).req_id;
+  const isSingle = body.chattype === 'single';
+  const isGroup =
+    options?.allowGroup === true &&
+    body.chattype === 'group' &&
+    str(body.chatid, 128);
   if (
     !str(reqId, 200) ||
     !str(body.aibotid, 120) ||
     !str(body.msgid, 512) ||
     !str(from.userid, 120) ||
-    body.chattype !== 'single' ||
+    (!isSingle && !isGroup) ||
     (from.corpid !== undefined && !str(from.corpid, 120))
   ) {
     throw new Error('unsupported_event');
@@ -312,6 +410,8 @@ export function normalizeBotFrame(input: unknown): BotEvent {
     botId: body.aibotid,
     memberId: from.userid,
     messageId: body.msgid,
+    chatType: isGroup ? ('group' as const) : ('single' as const),
+    ...(isGroup ? { chatId: body.chatid as string } : {}),
     ...(from.corpid !== undefined ? { corpId: from.corpid as string } : {}),
     ...(time !== undefined ? { createTime: time as number } : {}),
   };
@@ -488,12 +588,14 @@ function createBotSdkAdapter(options: {
       return wire(operation, frame.headers.req_id, content, WsCmd.RESPONSE);
     },
     async sendMessage(
-      member: string,
+      targetChatId: string,
       body: { msgtype: 'markdown'; markdown: { content: string } },
       scope?: BotReadScope,
+      chatType: 1 | 2 = 1,
     ) {
       const operation = begin(scope);
-      if (!safe(member, 120)) return fail(operation, 'invalid_bot_target');
+      if (!safe(targetChatId, 128))
+        return fail(operation, 'invalid_bot_target');
       if (
         body.msgtype !== 'markdown' ||
         typeof body.markdown?.content !== 'string' ||
@@ -509,7 +611,7 @@ function createBotSdkAdapter(options: {
       return wire(
         operation,
         fresh(WsCmd.SEND_MSG),
-        { chatid: member, chat_type: 1, ...content },
+        { chatid: targetChatId, chat_type: chatType, ...content },
         WsCmd.SEND_MSG,
       );
     },
@@ -681,14 +783,15 @@ function createBotSender(options: {
       );
     },
     notify(
-      member: string,
+      targetChatId: string,
       content: string,
       scope: BotReadScope,
       beforeSend: (scope: BotReadScope) => Promise<void>,
+      chatType: 1 | 2 = 1,
     ) {
       if (
-        !safe(member) ||
-        member.length > 120 ||
+        !safe(targetChatId) ||
+        targetChatId.length > 128 ||
         typeof content !== 'string' ||
         !content.trim() ||
         Buffer.byteLength(content) > MAX_BOT_CONTENT_BYTES
@@ -697,9 +800,10 @@ function createBotSender(options: {
       }
       return execute(scope, beforeSend, (child) =>
         sdk.sendMessage(
-          member,
+          targetChatId,
           { msgtype: 'markdown', markdown: { content } },
           child,
+          chatType,
         ),
       );
     },
@@ -745,6 +849,50 @@ export function parseWeComTarget(
     return null;
   }
   return withoutPrefix.includes(':') ? null : { memberId: withoutPrefix };
+}
+
+export type WeComDeliveryTarget =
+  | {
+      readonly chatType: 'single';
+      readonly targetId: string;
+      readonly memberId: string;
+      readonly corpId?: string;
+    }
+  | {
+      readonly chatType: 'group';
+      readonly targetId: string;
+      readonly corpId?: string;
+    };
+
+export function parseWeComDeliveryTarget(
+  chatId: string,
+): WeComDeliveryTarget | null {
+  const withoutFragment = chatId.split('#')[0]?.trim() ?? '';
+  if (!withoutFragment) return null;
+  const withoutPrefix = withoutFragment.startsWith('wecom:')
+    ? withoutFragment.slice('wecom:'.length)
+    : withoutFragment;
+  if (withoutPrefix.startsWith('group:')) {
+    const rest = withoutPrefix.slice('group:'.length);
+    if (!rest) return null;
+    const colonIdx = rest.indexOf(':');
+    if (colonIdx === -1) {
+      const targetId = rest.trim();
+      return targetId ? { chatType: 'group', targetId } : null;
+    }
+    const corpId = rest.slice(0, colonIdx).trim();
+    const targetId = rest.slice(colonIdx + 1).trim();
+    if (!corpId || !targetId) return null;
+    return { chatType: 'group', targetId, corpId };
+  }
+  const single = parseWeComTarget(chatId);
+  if (!single) return null;
+  return {
+    chatType: 'single',
+    targetId: single.memberId,
+    memberId: single.memberId,
+    ...(single.corpId !== undefined ? { corpId: single.corpId } : {}),
+  };
 }
 
 export function parseWeComMemberId(chatId: string): string | null {
@@ -807,11 +955,21 @@ export function createWeComConnection(
   let sender: ReturnType<typeof createBotSender> | null = null;
   let textListener: ((frame: unknown) => void) | null = null;
   let readyListener: (() => void) | null = null;
+  let connectedListener: (() => void) | null = null;
+  let reconnectingListener: ((attempt: number) => void) | null = null;
+  let disconnectedListener: ((reason: string) => void) | null = null;
+  let serverDisconnectedListener: (() => void) | null = null;
   let errorListener: ((err: unknown) => void) | null = null;
   let leaseCheckTimer: ReturnType<typeof setInterval> | null = null;
   let leaseRenewTimer: ReturnType<typeof setInterval> | null = null;
   let stopping = false;
   let closed = true;
+  let connectionState: WeComConnectionHealthSnapshot['state'] = 'idle';
+  let reconnectAttempts = 0;
+  let lastDisconnectReason: string | null = null;
+  let lastError: string | null = null;
+  let lastConnectedAt: string | null = null;
+  let lastDisconnectedAt: string | null = null;
   let activeConnectOpts: WeComConnectOpts | null = null;
   // Indexed by the admitted provider message and exact workspace, never by latest chat.
   const admittedScopes = new Map<string, AdmittedWeComScope>();
@@ -891,6 +1049,7 @@ export function createWeComConnection(
     if (closed && !client && !leaseCheckTimer && !leaseRenewTimer) return;
     stopping = true;
     closed = true;
+    connectionState = 'disconnected';
     admittedScopes.clear();
 
     if (leaseCheckTimer) {
@@ -905,6 +1064,10 @@ export function createWeComConnection(
     const activeClient = client;
     const activeListener = textListener;
     const activeReadyListener = readyListener;
+    const activeConnectedListener = connectedListener;
+    const activeReconnectingListener = reconnectingListener;
+    const activeDisconnectedListener = disconnectedListener;
+    const activeServerDisconnectedListener = serverDisconnectedListener;
     const activeErrorListener = errorListener;
     const activeSender = sender;
     const activeSdk = sdk;
@@ -912,6 +1075,10 @@ export function createWeComConnection(
     client = null;
     textListener = null;
     readyListener = null;
+    connectedListener = null;
+    reconnectingListener = null;
+    disconnectedListener = null;
+    serverDisconnectedListener = null;
     errorListener = null;
     sender = null;
     sdk = null;
@@ -939,6 +1106,37 @@ export function createWeComConnection(
       if (activeReadyListener) {
         try {
           activeClient.off('authenticated', activeReadyListener);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (activeConnectedListener) {
+        try {
+          activeClient.off('connected', activeConnectedListener);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (activeReconnectingListener) {
+        try {
+          activeClient.off('reconnecting', activeReconnectingListener as never);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (activeDisconnectedListener) {
+        try {
+          activeClient.off('disconnected', activeDisconnectedListener as never);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (activeServerDisconnectedListener) {
+        try {
+          activeClient.off(
+            'event.disconnected_event',
+            activeServerDisconnectedListener as never,
+          );
         } catch {
           /* ignore */
         }
@@ -991,7 +1189,7 @@ export function createWeComConnection(
 
   async function sendProactiveTextWithReceipt(
     chatId: string,
-    memberId: string,
+    delivery: WeComDeliveryTarget,
     text: string,
     opts?: { readonly corpId?: string; readonly correlationId?: string },
   ): Promise<WeComOutboxDeliveryOutcome> {
@@ -1004,7 +1202,12 @@ export function createWeComConnection(
       return { state: 'blocked', reason: 'empty_message', sentChunkCount: 0 };
     }
 
-    const corpId = opts?.corpId ?? config.defaultCorpId;
+    const corpId = opts?.corpId ?? delivery.corpId ?? config.defaultCorpId;
+    const isGroupDelivery = delivery.chatType === 'group';
+    const wireChatType: 1 | 2 = isGroupDelivery ? 2 : 1;
+    const scopeTargetKey = isGroupDelivery
+      ? `group:${delivery.targetId}`
+      : delivery.memberId;
     let sentChunkCount = 0;
     let lastAckReqId = '';
 
@@ -1031,44 +1234,11 @@ export function createWeComConnection(
         deadline: performance.now() + sendTimeoutMs,
       };
 
-      const outcome = await sender.notify(memberId, chunk, scope, async () => {
-        if (!ensureLeaseHeld()) {
-          preSendDeniedReason = 'lease_lost';
-          throw new Error('lease_lost');
-        }
-        if (stopping || closed || !sdk?.ready()) {
-          preSendDeniedReason = 'not_connected';
-          throw new Error('channel_closed');
-        }
-        if (config.authorizeOutbound) {
-          let decision: { readonly allowed: boolean; readonly reason?: string };
-          try {
-            const inputRef = wecomInputContext.getStore();
-            const scope =
-              inputRef &&
-              admittedScopes.get(scopeKey(corpId, memberId, inputRef));
-            decision = await config.authorizeOutbound({
-              ...(scope ? { scope } : {}),
-              botId,
-              chatId,
-              memberId,
-              ...(corpId !== undefined ? { corpId } : {}),
-              ...(opts?.correlationId !== undefined
-                ? { correlationId: opts.correlationId }
-                : {}),
-            });
-          } catch (err) {
-            preSendDeniedReason =
-              err instanceof Error && err.message.trim()
-                ? err.message.trim()
-                : 'authorize_outbound_failed';
-            throw err;
-          }
-          if (!decision || decision.allowed !== true) {
-            preSendDeniedReason =
-              decision?.reason?.trim() || 'outbound_unauthorized';
-            throw new Error(preSendDeniedReason);
-          }
+      const outcome = await sender.notify(
+        delivery.targetId,
+        chunk,
+        scope,
+        async () => {
           if (!ensureLeaseHeld()) {
             preSendDeniedReason = 'lease_lost';
             throw new Error('lease_lost');
@@ -1077,15 +1247,82 @@ export function createWeComConnection(
             preSendDeniedReason = 'not_connected';
             throw new Error('channel_closed');
           }
-        }
-      });
+          const inputRef = wecomInputContext.getStore();
+          const admittedScope =
+            inputRef &&
+            admittedScopes.get(scopeKey(corpId, scopeTargetKey, inputRef));
+          if (isGroupDelivery) {
+            if (
+              admittedScope &&
+              (admittedScope.chatType !== 'group' ||
+                admittedScope.targetRole === 'manager_ops' ||
+                !admittedScope.memberId)
+            ) {
+              preSendDeniedReason = 'group_outbound_forbidden';
+              throw new Error(preSendDeniedReason);
+            }
+            if (config.authorizeOutbound && !admittedScope) {
+              preSendDeniedReason = 'missing_admitted_scope';
+              throw new Error(preSendDeniedReason);
+            }
+          }
+          if (config.authorizeOutbound) {
+            const authMemberId = isGroupDelivery
+              ? (admittedScope?.memberId ?? '')
+              : delivery.memberId;
+            if (!authMemberId) {
+              preSendDeniedReason = 'missing_admitted_scope';
+              throw new Error(preSendDeniedReason);
+            }
+            let decision: {
+              readonly allowed: boolean;
+              readonly reason?: string;
+            };
+            try {
+              decision = await config.authorizeOutbound({
+                ...(admittedScope ? { scope: admittedScope } : {}),
+                botId,
+                chatId,
+                memberId: authMemberId,
+                ...(corpId !== undefined ? { corpId } : {}),
+                ...(opts?.correlationId !== undefined
+                  ? { correlationId: opts.correlationId }
+                  : {}),
+              });
+            } catch (err) {
+              preSendDeniedReason =
+                err instanceof Error && err.message.trim()
+                  ? err.message.trim()
+                  : 'authorize_outbound_failed';
+              throw err;
+            }
+            if (!decision || decision.allowed !== true) {
+              preSendDeniedReason =
+                decision?.reason?.trim() || 'outbound_unauthorized';
+              throw new Error(preSendDeniedReason);
+            }
+            if (!ensureLeaseHeld()) {
+              preSendDeniedReason = 'lease_lost';
+              throw new Error('lease_lost');
+            }
+            if (stopping || closed || !sdk?.ready()) {
+              preSendDeniedReason = 'not_connected';
+              throw new Error('channel_closed');
+            }
+          }
+        },
+        wireChatType,
+      );
 
       if (outcome.state === 'unknown') {
         logger.warn(
           {
             botId,
             chatId,
-            memberId,
+            ...(delivery.chatType === 'single'
+              ? { memberId: delivery.memberId }
+              : { targetId: delivery.targetId }),
+            chatType: delivery.chatType,
             sentChunkCount,
             detail: outcome.detail,
           },
@@ -1103,7 +1340,10 @@ export function createWeComConnection(
           {
             botId,
             chatId,
-            memberId,
+            ...(delivery.chatType === 'single'
+              ? { memberId: delivery.memberId }
+              : { targetId: delivery.targetId }),
+            chatType: delivery.chatType,
             sentChunkCount,
             state: outcome.state,
             apiErrorCode: outcome.apiErrorCode,
@@ -1127,7 +1367,10 @@ export function createWeComConnection(
           {
             botId,
             chatId,
-            memberId,
+            ...(delivery.chatType === 'single'
+              ? { memberId: delivery.memberId }
+              : { targetId: delivery.targetId }),
+            chatType: delivery.chatType,
             sentChunkCount,
             state: outcome.state,
             apiErrorCode: outcome.apiErrorCode,
@@ -1185,7 +1428,7 @@ export function createWeComConnection(
       return blocked;
     }
 
-    const target = parseWeComTarget(chatId);
+    const target = parseWeComDeliveryTarget(chatId);
     if (!target) {
       logger.warn(
         { botId, chatId },
@@ -1200,15 +1443,10 @@ export function createWeComConnection(
       return blocked;
     }
 
-    const outcome = await sendProactiveTextWithReceipt(
-      chatId,
-      target.memberId,
-      text,
-      {
-        corpId: target.corpId,
-        correlationId: opts?.correlationId,
-      },
-    );
+    const outcome = await sendProactiveTextWithReceipt(chatId, target, text, {
+      corpId: target.corpId,
+      correlationId: opts?.correlationId,
+    });
     emitDeliveryOutcome(chatId, outcome, opts?.correlationId);
     return outcome;
   }
@@ -1221,9 +1459,12 @@ export function createWeComConnection(
     if (!ensureLeaseHeld()) return;
     if (!sdk?.ready()) return;
 
+    const groupChatEnabled = config.groupChatEnabled ?? true;
     let parsed: BotEvent;
     try {
-      parsed = normalizeBotFrame(structuredClone(rawFrame));
+      parsed = normalizeBotFrame(structuredClone(rawFrame), {
+        allowGroup: groupChatEnabled,
+      });
     } catch {
       return;
     }
@@ -1239,6 +1480,24 @@ export function createWeComConnection(
       return;
     }
 
+    let effectiveText = parsed.action.text;
+    const isGroupInbound =
+      parsed.chatType === 'group' && Boolean(parsed.chatId);
+    if (isGroupInbound) {
+      const mention = extractWeComGroupMentionText(
+        parsed.action.text,
+        config.botMentionNames,
+      );
+      if (!mention.mentioned) {
+        logger.debug(
+          { botId, messageId: parsed.messageId },
+          'WeCom group message ignored: missing @mention',
+        );
+        return;
+      }
+      effectiveText = mention.text || '你好';
+    }
+
     const capturedEpoch = sdk.currentEpoch();
     const inboundEvent: WeComInboundTextEvent = Object.freeze({
       reqId: parsed.reqId,
@@ -1246,7 +1505,9 @@ export function createWeComConnection(
       ...(parsed.corpId !== undefined ? { corpId: parsed.corpId } : {}),
       memberId: parsed.memberId,
       messageId: parsed.messageId,
-      text: parsed.action.text,
+      text: effectiveText,
+      chatType: isGroupInbound ? 'group' : 'single',
+      ...(isGroupInbound && parsed.chatId ? { chatId: parsed.chatId } : {}),
       ...(parsed.createTime !== undefined
         ? { createTime: parsed.createTime }
         : {}),
@@ -1360,7 +1621,20 @@ export function createWeComConnection(
       return;
     }
 
-    const passDedupeKey = `${outcome.corpId}\0${botId}\0${inboundEvent.memberId}\0${inboundEvent.messageId}`;
+    const isGroupPass =
+      inboundEvent.chatType === 'group' && Boolean(inboundEvent.chatId);
+    if (isGroupPass && outcome.targetRole === 'manager_ops') {
+      logger.warn(
+        { botId, messageId: inboundEvent.messageId },
+        'Blocked manager_ops pass in WeCom group chat (defense-in-depth)',
+      );
+      return;
+    }
+
+    const scopeTargetKey = isGroupPass
+      ? `group:${inboundEvent.chatId}`
+      : inboundEvent.memberId;
+    const passDedupeKey = `${outcome.corpId}\0${botId}\0${scopeTargetKey}\0${inboundEvent.messageId}`;
     if (admittedPassKeys.has(passDedupeKey)) {
       logger.debug(
         {
@@ -1374,12 +1648,16 @@ export function createWeComConnection(
       return;
     }
 
-    const rawJid = `wecom:c2c:${outcome.corpId}:${inboundEvent.memberId}`;
+    const rawJid = isGroupPass
+      ? `wecom:group:${outcome.corpId}:${inboundEvent.chatId}`
+      : `wecom:c2c:${outcome.corpId}:${inboundEvent.memberId}`;
     const jid = opts.normalizeIncomingJid
       ? opts.normalizeIncomingJid(rawJid)
       : rawJid;
     const senderName = outcome.displayName || inboundEvent.memberId;
-    const chatName = senderName;
+    const chatName = isGroupPass
+      ? `企微群聊 (${inboundEvent.chatId})`
+      : senderName;
     const timestamp =
       inboundEvent.createTime !== undefined
         ? new Date(inboundEvent.createTime * 1000).toISOString()
@@ -1509,11 +1787,13 @@ export function createWeComConnection(
       outcome.storeId &&
       candidateWorkspaceJid === targetJid
     ) {
-      const key = scopeKey(outcome.corpId, inboundEvent.memberId, ref);
+      const key = scopeKey(outcome.corpId, scopeTargetKey, ref);
       admittedScopes.set(
         key,
         Object.freeze({
           principal: Object.freeze({ ...outcome.principal }),
+          memberId: inboundEvent.memberId,
+          chatType: isGroupPass ? 'group' : 'single',
           accountId: outcome.accountId,
           storeId: outcome.storeId,
           targetRole: outcome.targetRole,
@@ -1545,10 +1825,15 @@ export function createWeComConnection(
         opts.onAgentMessage?.(jid, agentId);
       }
 
-      if (outcome.expiredReminder?.trim()) {
+      if (!isGroupPass && outcome.expiredReminder?.trim()) {
         const reminderOutcome = await sendProactiveTextWithReceipt(
           jid,
-          inboundEvent.memberId,
+          {
+            chatType: 'single',
+            targetId: inboundEvent.memberId,
+            memberId: inboundEvent.memberId,
+            corpId: outcome.corpId,
+          },
           outcome.expiredReminder.trim(),
           { corpId: outcome.corpId },
         );
@@ -1587,6 +1872,10 @@ export function createWeComConnection(
 
       stopping = false;
       closed = false;
+      connectionState = 'connecting';
+      reconnectAttempts = 0;
+      lastDisconnectReason = null;
+      lastError = null;
 
       try {
         const wsClient =
@@ -1596,8 +1885,9 @@ export function createWeComConnection(
             : new WSClient({
                 botId,
                 secret,
-                maxReconnectAttempts: 0,
+                maxReconnectAttempts: config.maxReconnectAttempts ?? -1,
                 maxAuthFailureAttempts: 0,
+                reconnectInterval: config.reconnectIntervalMs ?? 2000,
                 requestTimeout: 4000,
                 logger: silentSdkLogger,
               }));
@@ -1614,7 +1904,18 @@ export function createWeComConnection(
 
         let readyFired = false;
         const fireReady = () => {
-          if (!readyFired && !stopping && !closed) {
+          if (stopping || closed || !ensureLeaseHeld()) {
+            return;
+          }
+          const isReconnect = readyFired;
+          connectionState = 'connected';
+          reconnectAttempts = 0;
+          lastError = null;
+          lastConnectedAt = new Date().toISOString();
+          if (isReconnect) {
+            logger.info({ botId }, 'WeCom WSClient re-authenticated');
+          }
+          if (!readyFired) {
             readyFired = true;
             opts.onReady?.();
           }
@@ -1622,8 +1923,66 @@ export function createWeComConnection(
         readyListener = fireReady;
         wsClient.on('authenticated', fireReady);
 
+        connectedListener = () => {
+          if (stopping || closed || !ensureLeaseHeld()) {
+            return;
+          }
+          logger.info({ botId }, 'WeCom WSClient socket connected');
+        };
+        wsClient.on('connected', connectedListener);
+
+        reconnectingListener = (attempt: number) => {
+          if (stopping || closed || !ensureLeaseHeld()) {
+            return;
+          }
+          connectionState = 'reconnecting';
+          reconnectAttempts = attempt;
+          logger.warn({ botId, attempt }, 'WeCom WSClient reconnecting');
+        };
+        wsClient.on('reconnecting', reconnectingListener as never);
+
+        disconnectedListener = (reason: string) => {
+          if (stopping || closed) return;
+          lastDisconnectReason =
+            typeof reason === 'string' && reason.trim()
+              ? reason.trim()
+              : 'disconnected';
+          lastDisconnectedAt = new Date().toISOString();
+          if (connectionState !== 'reconnecting') {
+            connectionState = 'disconnected';
+          }
+          logger.warn(
+            { botId, reason: lastDisconnectReason },
+            'WeCom WSClient disconnected',
+          );
+        };
+        wsClient.on('disconnected', disconnectedListener as never);
+
+        serverDisconnectedListener = () => {
+          lastDisconnectReason = 'server_disconnected_event';
+          lastDisconnectedAt = new Date().toISOString();
+          connectionState = 'disconnected';
+          logger.warn(
+            { botId },
+            'WeCom WSClient received server disconnected_event; disconnecting without reconnect',
+          );
+          disconnectSync();
+        };
+        wsClient.on(
+          'event.disconnected_event',
+          serverDisconnectedListener as never,
+        );
+
         errorListener = (err: unknown) => {
-          logger.warn({ err, botId }, 'WeCom WSClient error');
+          const errName = err instanceof Error ? err.name : 'unknown_error';
+          lastError = errName;
+          if (
+            errName === 'WSReconnectExhaustedError' ||
+            errName === 'WSAuthFailureError'
+          ) {
+            connectionState = 'disconnected';
+          }
+          logger.warn({ err, botId, errName }, 'WeCom WSClient error');
         };
         wsClient.on('error', errorListener as never);
 
@@ -1712,7 +2071,7 @@ export function createWeComConnection(
         return;
       }
 
-      const target = parseWeComTarget(chatId);
+      const target = parseWeComDeliveryTarget(chatId);
       if (!target) {
         logger.warn(
           { botId, chatId },
@@ -1721,12 +2080,9 @@ export function createWeComConnection(
         return;
       }
       if (!text.trim()) return;
-      const outcome = await sendProactiveTextWithReceipt(
-        chatId,
-        target.memberId,
-        text,
-        { corpId: target.corpId },
-      );
+      const outcome = await sendProactiveTextWithReceipt(chatId, target, text, {
+        corpId: target.corpId,
+      });
       emitDeliveryOutcome(chatId, outcome);
     },
 
@@ -1789,6 +2145,34 @@ export function createWeComConnection(
       if (stopping || closed) return false;
       if (!ensureLeaseHeld()) return false;
       return sdk?.ready() ?? false;
+    },
+
+    getHealthSnapshot(): WeComConnectionHealthSnapshot {
+      let leaseHeld = true;
+      if (config.lease) {
+        try {
+          leaseHeld = config.lease.held() === true;
+        } catch {
+          leaseHeld = false;
+        }
+      }
+      const connected =
+        !stopping && !closed && leaseHeld && (sdk?.ready() ?? false);
+      const state: WeComConnectionHealthSnapshot['state'] = connected
+        ? 'connected'
+        : stopping || closed || !leaseHeld
+          ? 'disconnected'
+          : connectionState;
+      return {
+        connected,
+        leaseHeld,
+        state,
+        reconnectAttempts,
+        lastDisconnectReason,
+        lastError,
+        lastConnectedAt,
+        lastDisconnectedAt,
+      };
     },
   };
 }

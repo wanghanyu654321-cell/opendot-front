@@ -52,6 +52,7 @@ export const HOLD_PENDING_EMPTY_REPLY =
 
 export type TriageMode = 'v2' | 'legacy';
 export type TriageSoftRole = ModelSoftRole;
+export type TriagePassRole = TriageSoftRole | 'general_qa';
 export type TriageSource = 'fast_path' | 'model' | 'rule_fallback' | 'guard';
 
 export interface TriageSessionHint {
@@ -88,7 +89,7 @@ export interface TriageAuditInfo {
   readonly triageVersion: string;
   readonly routeLayer: TriageSource;
   readonly finalIntent: string;
-  readonly softRole?: TriageSoftRole;
+  readonly softRole?: TriagePassRole;
 }
 
 const flatOf = (text: string) => text.normalize('NFKC').replace(/\s+/g, '');

@@ -7,9 +7,11 @@ import {
   createModelClassifierFromOpenDotConfig,
   createWeComFrontClawBridge,
   formatWeComStoreClockPromptBlock,
+  GROUP_CHAT_PRIVACY_GUARD_REPLY,
   resolveOpenDotClassifierConfig,
   SAFE_MARKETING_DISALLOWED_TOOLS,
   validateTargetAgentProfile,
+  type ModelClassifier,
   type WeComInboundTextEvent,
   type WeComOutboundAuthRequest,
   type WeComOutboundAuthResult,
@@ -2153,5 +2155,153 @@ describe('Issue #11 企微按档位授权与软岗位路由', () => {
       kind: 'failed',
     });
     expect(listEntries).not.toHaveBeenCalled();
+  });
+
+  it('Q1/Q2 桥接契约：general_qa 零账本上下文放行且支持出站 M03 复核；群聊屏蔽账本/店长复盘并隔离群工作区', async () => {
+    const policy = cleanPolicy(1);
+    policy.members['p-wang'].role = 'manager';
+    policy.members['p-wang'].capabilities = [
+      'marketing',
+      'store_summary',
+      'report_self',
+      'progress_self',
+      'appointment_submit',
+    ];
+    const resolvedLookups: Array<{
+      targetRole?: string;
+      chatType?: string;
+      chatId?: string;
+    }> = [];
+    const qaClassifier: ModelClassifier = async ({ text }) => {
+      if (text.includes('意图路由')) {
+        return {
+          intent: 'unknown',
+          object: null,
+          action: null,
+          slots: {},
+          confidence: 0.2,
+          uncertain: true,
+        };
+      }
+      if (text.includes('经营复盘')) {
+        return {
+          intent: 'marketing',
+          object: null,
+          action: null,
+          softRole: 'manager_ops',
+          slots: {},
+          confidence: 0.96,
+          uncertain: false,
+        };
+      }
+      if (text.includes('写文案')) {
+        return {
+          intent: 'marketing',
+          object: null,
+          action: null,
+          softRole: 'marketing',
+          slots: {},
+          confidence: 0.96,
+          uncertain: false,
+        };
+      }
+      return {
+        intent: 'chitchat',
+        object: null,
+        action: null,
+        slots: {},
+        confidence: 0.95,
+        uncertain: false,
+      };
+    };
+
+    const fx = await createBridgeFixture({
+      initialPolicy: policy,
+      wangTier: 'manager',
+      bridgeOptions: {
+        modelClassify: qaClassifier,
+        resolveWorkspaceJid: (ctx) => {
+          resolvedLookups.push({
+            targetRole: ctx.targetRole,
+            chatType: ctx.chatType,
+            chatId: ctx.chatId,
+          });
+          return ctx.chatType === 'group'
+            ? `web:wecom-front-claw:${ctx.targetRole}:grp-${ctx.chatId}`
+            : `web:wecom-front-claw:${ctx.targetRole}:dm-${ctx.memberId}`;
+        },
+      },
+    });
+    cleanups.push(() => fx.bridge.close());
+
+    const listEntries = vi.spyOn(fx.store, 'listEntries');
+
+    // 1. 单聊问候 & 干净不确定 → pass (targetRole=general_qa, 无 readonlyContext)
+    const hi = await fx.send('m-wang', '你好');
+    expect(hi).toMatchObject({
+      kind: 'pass',
+      targetRole: 'general_qa',
+      workspaceJid: 'web:wecom-front-claw:general_qa:dm-m-wang',
+    });
+    if (hi.kind === 'pass') {
+      expect(hi.readonlyContext).toBeUndefined();
+    }
+
+    const meta = await fx.send('m-wang', '为什么你的意图路由有问题');
+    expect(meta).toMatchObject({
+      kind: 'pass',
+      targetRole: 'general_qa',
+    });
+    if (meta.kind === 'pass') {
+      expect(meta.readonlyContext).toBeUndefined();
+    }
+
+    // general_qa 出站 M03 复核通过
+    expect(
+      await fx.bridge.authorizeOutbound({
+        corpId: CORP_A,
+        memberId: 'm-wang',
+        targetRole: 'general_qa',
+      }),
+    ).toMatchObject({ allowed: true });
+
+    // 2. 群聊允许软岗文案与通用答疑，并透传 chatType='group', chatId
+    const grpMkt = await fx.bridge.precheck({
+      reqId: 'req-grp-1',
+      botId: BOT_ID,
+      corpId: CORP_A,
+      memberId: 'm-wang',
+      messageId: 'msg-grp-1',
+      text: '帮我写文案',
+      chatType: 'group',
+      chatId: 'room-100',
+    });
+    expect(grpMkt).toMatchObject({
+      kind: 'pass',
+      targetRole: 'marketing',
+      workspaceJid: 'web:wecom-front-claw:marketing:grp-room-100',
+    });
+
+    // 3. 群聊严禁店长经营复盘与全店汇总，零读账本
+    const grpMgr = await fx.bridge.precheck({
+      reqId: 'req-grp-2',
+      botId: BOT_ID,
+      corpId: CORP_A,
+      memberId: 'm-wang',
+      messageId: 'msg-grp-2',
+      text: '帮我做门店经营复盘',
+      chatType: 'group',
+      chatId: 'room-100',
+    });
+    expect(grpMgr).toMatchObject({
+      kind: 'handled',
+      replies: [GROUP_CHAT_PRIVACY_GUARD_REPLY],
+    });
+    expect(listEntries).not.toHaveBeenCalled();
+    expect(resolvedLookups).toContainEqual({
+      targetRole: 'marketing',
+      chatType: 'group',
+      chatId: 'room-100',
+    });
   });
 });
